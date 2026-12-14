@@ -1,0 +1,102 @@
+ZL-Prelude-Windows v1.0.0
+个人非商业使用许可
+
+版权所有 © 2026 Zl-Ai-Yt。保留未明确授予的权利。
+
+一、适用范围
+
+本许可适用于上述权利人有权授权的本项目自研源码、编译程序、脚本、界面及文档（以下合称“本软件”）。第三方组件、标志、应用和素材的权利见第五条。
+
+二、允许的个人使用
+
+在遵守本许可的前提下，权利人授予自然人一项免费、非独占、不可转让、不可再许可的个人非商业使用权。
+
+1. 你可以为本人使用而下载、安装、运行、配置本软件，并制作自用备份。
+2. 你可以在私人环境中研究、修改、编译和打包本软件，仅供本人非商业使用。你可以为此保留私人副本，包括自己修改过的版本。
+3. 你可以向他人分享权利人公开发布的原始项目链接，方便对方直接从原发布渠道获取本软件。
+
+三、使用限制
+
+除第四条、第五条规定的情形或事先获得相关权利人另行书面许可外，下列限制同样适用于本软件的全部或部分内容、原版和包含本软件自研内容的修改版。
+
+1. 不得向他人转发、赠送、上传分享、公开发布、提供下载或以其他方式分发副本。即使免费或注明原作者，也不得分发。
+2. 不得出售、转卖、出租、再许可，或将本软件作为收费资源、付费捆绑、会员权益、付费代装或其他收费服务的一部分提供。
+3. 不得将本软件用于商业经营、营利性服务、商业产品或其他商业用途。
+
+四、平台规则与法定权利
+
+对于权利人主动在 GitHub 公开的内容，本许可保留 GitHub 服务条款赋予平台及其他用户的权利，包括按平台规则查看和在 GitHub 站内分叉（Fork）。这些平台权利不额外授予站外分发或商业使用的许可。
+
+本许可不限制适用法律规定的不得通过约定排除或限制的权利。
+
+五、第三方权利
+
+第三方组件和素材依各自的许可及适用条款使用。第三方许可证另行授予的权利不受本许可限制。第三方组件的版权声明和许可文本见随附的 THIRD_PARTY_NOTICES.md、THIRD_PARTY_NOTICES.en.md 和 licenses 目录。
+
+本许可不授予第三方应用、名称、商标、标志、壁纸或用户导入素材的权利，也不代表任何第三方认可或支持本项目。
+
+本工具为独立开发的非官方项目，与 OpenAI、Valve（Steam）及 Wallpaper Engine 团队无隶属关系，未获其官方背书。使用者应自行确认其有权使用相关应用及资源，遵守适用的第三方条款，并对其导入、运行、复制或分享的壁纸、脚本、音视频及其他素材承担相应责任。未获得所需授权时，请勿使用相关功能。
+
+六、免责声明与使用风险
+
+本软件按现状和可用状态提供。在适用法律允许的范围内，权利人不作明示或默示的保证，包括适销性、特定用途适用性、不侵权、持续可用、兼容、安全、无错误或达到某一性能、画面或交互效果。第三方应用、服务、引擎、系统和驱动的变化可能导致功能失效，权利人不承诺持续适配或提供支持。
+
+本软件会读取或在本机复制部分应用资源。按使用者选择，软件可能调整快捷方式目标、启动和停止相关进程、运行场景脚本、写入素材和缓存，并通过本机调试接口读取或调整应用页面。能够访问该接口的本机程序可能接触敏感内容或控制会话。使用者应在使用前阅读说明、备份数据、评估设备与素材的可信度，自行决定是否启用相关功能，并在法律允许的范围内承担相应风险。
+
+七、责任限制
+
+在适用法律允许的最大范围内，权利人对因使用或无法使用本软件而引起的损失或损害不承担责任，包括直接、间接、偶然、特殊或后果性损害，以及数据丢失、隐私泄露、入口失效、服务中断、账号受限或经济损失。法律规定不得排除或限制的责任及使用者依法享有的强制性权利不受影响。
+
+本许可附英文译文，供阅读参考。如中英文不一致，在适用法律允许的范围内以中文为准。
+
+--------------------------------------------------------------------------------
+
+ZL-Prelude-Windows v1.0.0
+Personal Non-Commercial License
+English translation. The Chinese text prevails to the extent permitted by applicable law.
+
+Copyright © 2026 Zl-Ai-Yt. All rights reserved.
+
+1. Scope
+
+This license applies to the original source code, compiled programs, scripts, user interface and documentation that the rights holder is authorized to license (the “Software”). Section 5 covers third-party rights.
+
+2. Permitted personal use
+
+Subject to this license, the rights holder grants individuals a free, non-exclusive, non-transferable, non-sublicensable license for personal, non-commercial use.
+
+a. You may download, install, run and configure the Software for yourself and make personal backups.
+b. You may study, modify, compile and package the Software privately for your own non-commercial use. You may retain private copies, including your modifications.
+c. You may share the rights holder's original public project link so others can obtain the Software directly from the original distribution channel.
+
+3. Restrictions
+
+Except as provided in sections 4 and 5 or with prior separate written permission from the relevant rights holder, the following restrictions apply to all or part of the Software and to modified versions containing the original work.
+
+a. You may not forward, give away, upload for sharing, publish, provide downloads of or otherwise distribute copies, even for free or with attribution.
+b. You may not sell, resell, rent or sublicense the Software, or offer it as part of paid resources, bundles, memberships, installation services or other paid services.
+c. You may not use the Software for commercial operations, for-profit services, commercial products or other commercial purposes.
+
+4. Platform rules and statutory rights
+
+For content the rights holder makes public on GitHub, this license preserves the rights of GitHub and other users under the GitHub Terms of Service, including viewing and forking on GitHub as permitted by those terms. These platform rights do not independently authorize off-platform redistribution or commercial use.
+
+This license does not limit rights that applicable law does not allow parties to exclude or restrict by agreement.
+
+5. Third-party rights
+
+Third-party components and materials remain subject to their own licenses and applicable terms. This license does not restrict rights granted separately under third-party licenses. See THIRD_PARTY_NOTICES.md, THIRD_PARTY_NOTICES.en.md and the licenses directory for applicable notices and texts.
+
+This license grants no rights to third-party applications, names, trademarks, logos, wallpapers or user-imported materials. It does not imply third-party endorsement or support.
+
+This is an independent, unofficial project, unaffiliated with and without endorsement from OpenAI, Valve (Steam) or the Wallpaper Engine team. You must confirm your rights to relevant applications and resources, comply with applicable third-party terms and take responsibility for the wallpapers, scripts, audio, video and other materials you import, run, copy or share. Do not use a feature without the necessary permissions.
+
+6. Disclaimer and assumption of risk
+
+The Software is provided as is and as available. To the extent permitted by law, the rights holder disclaims express and implied warranties, including merchantability, fitness for a particular purpose, non-infringement, continued availability, compatibility, security, error-free operation and any particular performance, visual result or interaction. Changes to third-party applications, services, engines, operating systems or drivers may break functionality. Continued compatibility and support are not promised.
+
+The Software reads or copies certain application resources locally. Depending on your choices, it may change shortcut targets, start and stop related processes, run scene scripts, write media and caches, and use a local debugging interface to read or adjust application pages. Local software with access to that interface may reach sensitive content or control a session. Read the instructions, back up your data, assess whether the device and content are trustworthy and decide whether to enable each feature. You assume the associated risks to the extent permitted by law.
+
+7. Limitation of liability
+
+To the maximum extent permitted by applicable law, the rights holder is not liable for loss or damage arising from use of or inability to use the Software, including direct, indirect, incidental, special or consequential damages, data loss, privacy breaches, broken shortcuts, interrupted service, account restrictions or financial loss. Nothing here excludes or limits liability or mandatory user rights that applicable law does not allow parties to exclude or limit.

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ZL-Prelude-Windows v1.0.0 · 素材与场景</title><link rel="stylesheet" href="/tools/library-settings.css"><script src="/shared/defaults.js" defer></script>
+<script src="/tools/import/frame-decoder.js" defer></script>
+<script src="/tools/import/poster.js" defer></script>
+<script src="/image-settings.js" defer></script><script src="/scene-timing.js" defer></script><script src="/extension/scene-input.js" defer></script><script src="/tools/scene-compat-loader.js" defer></script><script src="/tools/library-settings.js" defer></script></head>
+<body>
+<script src="/native-scene-playback.js" defer></script>
+<header class="topbar">
+  <div class="brand"><span class="brand-mark" aria-hidden="true"></span><div><p class="eyebrow">STARTUP ANIMATION</p><h1>素材与场景</h1></div></div>
+  <div class="topbar-meta"><span id="dirty-chip" class="chip warn" hidden>有未保存的修改</span><span id="active-mode" class="pill">读取设置中</span></div>
+</header>
+<main>
+  <section class="card" aria-labelledby="mode-title">
+    <div class="card-head"><div><h2 id="mode-title">播放方式</h2><p id="mode-hint" class="hint">切换后请保存设置。固定模式不会自动选取素材库中的其它画面。</p></div></div>
+    <div class="mode-options">
+      <label class="mode-option"><input type="radio" name="mode" value="fixed" checked><span class="mode-icon" data-icon="pin" aria-hidden="true"></span><span class="mode-text"><strong>固定单个素材</strong><small>每次启动显示同一张图片、视频或互动场景。</small></span><span class="mode-check" aria-hidden="true"></span></label>
+      <label class="mode-option"><input type="radio" name="mode" value="rotation"><span class="mode-icon" data-icon="repeat" aria-hidden="true"></span><span class="mode-text"><strong>素材库轮换</strong><small>每次全新启动换一个，整轮用完后再循环。</small></span><span class="mode-check" aria-hidden="true"></span></label>
+    </div>
+  </section>
+
+  <section id="fixed-panel" class="card">
+    <div class="card-head"><h2>固定显示的素材</h2><div class="actions"><button id="choose-fixed" type="button" data-icon="grid">从素材库选择</button><button id="import-workshop-fixed" type="button" data-icon="box">从创意工坊导入</button><button id="import-fixed" type="button" class="accent" data-icon="upload">导入素材</button></div></div>
+    <div id="fixed-card" class="fixed-card"></div>
+    <p class="hint">可直接拖入图片、MP4 / M4V、WebM、MOV、OGV / Ogg 视频，或原始 .pkg / .zl-prelude-windows-scene。导入 .pkg 时，可同时选择同目录的 project.json；没有提供时会自动在本机 Steam 创意工坊中查找完全一致的项目，以还原作者提供的场景选项。</p>
+  </section>
+
+  <section id="rotation-panel" class="card" hidden>
+    <div class="card-head"><h2>轮换素材库 <span id="library-count" class="count"></span></h2><label class="inline">轮换顺序<select id="order"><option value="random">随机不重复</option><option value="ordered">按导入顺序</option></select></label></div>
+    <div id="rotation-types" class="type-tabs" role="group" aria-label="轮换素材类型">
+      <button id="rotation-image" type="button" data-rotation-type="image" aria-pressed="false"><span data-icon="image"></span><span class="tab-label">图片</span><span class="tab-count" data-count-for="image"></span></button>
+      <button id="rotation-video" type="button" data-rotation-type="video" aria-pressed="false"><span data-icon="video"></span><span class="tab-label">视频</span><span class="tab-count" data-count-for="video"></span></button>
+      <button id="rotation-scene" type="button" data-rotation-type="scene" aria-pressed="false"><span data-icon="layers"></span><span class="tab-label">PKG 场景</span><span class="tab-count" data-count-for="scene"></span></button>
+      <button id="rotation-mixed" type="button" data-rotation-type="mixed" aria-pressed="false"><span data-icon="shuffle"></span><span class="tab-label">混合</span><span class="tab-count" data-count-for="mixed"></span></button>
+    </div>
+    <div id="rotation-toolbar" class="toolbar">
+      <label class="search"><span data-icon="search" aria-hidden="true"></span><input id="library-search" type="search" placeholder="搜索素材名称" autocomplete="off"></label>
+      <div class="actions"><button id="enable-all" type="button" class="small ghost" data-icon="check">全部启用</button><button id="disable-all" type="button" class="small ghost">全部停用</button></div>
+      <div id="rotation-imports" class="actions push"><button id="import-workshop" type="button" data-icon="box">从创意工坊导入</button><button id="import-folder" type="button" data-icon="folder">添加文件夹</button><button id="import-many" type="button" class="accent" data-icon="upload">批量添加图片</button></div>
+    </div>
+    <p id="rotation-hint" class="hint"></p>
+    <div id="rotation-mixed-summary" class="mixed-summary" hidden><p id="mixed-count"></p><p class="hint">把图片、视频和 PKG 场景中已启用的素材放进同一个轮换队列，不会把不同素材叠在同一画面。前往对应分组添加或管理，保存后生效。</p></div>
+    <div id="rotation-grid" class="grid" aria-live="polite"></div>
+  </section>
+
+  <section id="import-progress" class="card" hidden aria-live="polite">
+    <div class="card-head"><h2>准备素材</h2><div class="actions"><span id="progress-count" class="count"></span><button id="cancel-import" type="button" class="small">取消导入</button></div></div>
+    <label id="progress-label" for="progress-bar">等待开始</label><progress id="progress-bar" max="100" value="0"></progress><p id="progress-detail" class="hint"></p>
+    <div id="scene-import-stage" class="scene-import-stage" hidden aria-label="正在生成场景首帧"></div>
+    <details id="import-notices" class="import-notices" hidden><summary>导入结果与互动检查</summary><ul id="import-notice-list"></ul></details><ul id="import-errors"></ul>
+  </section>
+
+  <div class="columns">
+    <section class="card" aria-labelledby="display-title">
+      <div class="card-head"><h2 id="display-title">画面设置</h2></div>
+      <div class="form-stack">
+        <div class="field"><span class="field-label">适配方式</span><select id="background-fit" aria-label="适配方式"><option value="cover" data-short="等比铺满">等比铺满（裁切边缘）</option><option value="contain" data-short="完整显示">完整显示（留边）</option></select></div>
+        <div class="field"><span class="field-label">开场速度</span><select id="intro-speed" aria-label="开场速度"><option value="1" data-short="标准">标准（约 7.4 秒）</option><option value="1.6" data-short="快速">快速（约 4.6 秒）</option></select></div>
+        <label class="field"><span class="field-label">背景字幕</span><input id="subtitle" type="text" maxlength="60" placeholder="留空则不显示"></label>
+        <label class="field"><span class="field-label">进入 ChatGPT 后的背景显现程度 <output id="strength-value">42%</output></span><input id="strength" type="range" min="0" max="75" step="1" value="42"></label>
+      </div>
+    </section>
+
+    <section id="scene-settings" class="card" aria-labelledby="scene-settings-title">
+      <div class="card-head"><div><h2 id="scene-settings-title">互动场景</h2><p class="hint">PKG 与可恢复的便携场景只使用 Wallpaper Engine 原版绘制。移交为背景后启用支持的输入；当前窗口无法转交的鼠标效果不模拟。要体验场景的完整原版互动，可在 Wallpaper Engine 中对已安装的壁纸选「在窗口中播放」。</p></div></div>
+      <p id="engine-frame-cap" class="engine-note" role="status" hidden></p>
+      <div class="form-stack">
+        <section id="wallpaper-effects" aria-labelledby="wallpaper-effects-title" hidden>
+          <h3 id="wallpaper-effects-title">当前壁纸的互动</h3>
+          <p id="wallpaper-effects-name" class="hint"></p>
+          <button id="wallpaper-effects-choose" type="button" class="small" hidden>选择壁纸</button>
+          <select id="wallpaper-effects-picker" aria-label="选择要设置互动的壁纸" hidden></select>
+          <div id="wallpaper-effects-list" class="toggles" hidden></div>
+          <button id="wallpaper-effects-off" type="button" class="small" hidden>关闭可配置互动</button>
+          <p id="wallpaper-effects-note" class="hint" role="status"></p>
+          <button id="wallpaper-effects-retry" type="button" class="small" hidden>重新读取</button>
+        </section>
+        <div class="field"><span class="field-label">背景模式</span><select id="scene-mode" aria-label="背景模式"><option value="interactive" data-short="动态场景">互动场景</option><option value="poster" data-short="静态封面">静态封面</option></select></div>
+        <div class="field-row">
+          <div class="field"><span class="field-label">渲染画质</span><select id="scene-quality" aria-label="渲染画质"><option value="auto" data-short="自动">自动（匹配窗口）</option><option value="720p">720p</option><option value="1080p">1080p</option><option value="4k">4K</option></select></div>
+          <div class="field"><span class="field-label">目标帧率</span><select id="scene-fps" aria-label="目标帧率"><option value="0" data-short="跟随屏幕">跟随屏幕刷新率</option><option value="30">30 fps</option><option value="60">60 fps</option></select></div>
+        </div>
+        <label id="scene-volume-field" class="field" hidden><span class="field-label">场景音量 <output id="scene-volume-value">40%</output></span><input id="scene-volume" type="range" min="0" max="100" step="5" value="40"></label>
+        <div class="toggles">
+          <label class="toggle"><span><strong>场景脚本</strong><small>时钟、日期、昼夜切换、打字机等作者脚本，由 Wallpaper Engine 执行。</small></span><input id="scene-scripts" class="switch" type="checkbox" checked></label>
+          <label class="toggle"><span><strong>音频可视化</strong><small>原版场景的音频输入和频谱由 Wallpaper Engine 的音频录制设置管理。</small></span><input id="scene-audio" class="switch" type="checkbox" checked disabled></label>
+          <label class="toggle"><span><strong>播放场景声音</strong><small>播放场景包自带的音乐与环境声，默认关闭。开启后频谱条跟随实际播放的声音。</small></span><input id="scene-sound" class="switch" type="checkbox"></label>
+        </div>
+      </div>
+      <p class="hint">“自动”按 ChatGPT 窗口的实际像素渲染，画面最清晰，窗口变大时自动跟随。目标帧率控制取帧上限，实际帧率还取决于 Wallpaper Engine 的性能设置。实际状态可在“互动预览”中查看。</p>
+    </section>
+  </div>
+</main>
+<footer class="savebar">
+  <div class="save-messages"><p id="status" role="status">正在读取…</p><p id="sync-status" class="hint" role="status" hidden></p></div>
+  <div class="actions"><button id="reload" type="button" class="ghost" data-icon="refresh">加载已保存设置</button><button id="native-window-close" type="button" class="ghost" hidden>关闭原版窗口</button><button id="preview" type="button" data-icon="play">预览动画</button><button id="save" class="primary" type="button" data-icon="save">保存设置<kbd>Ctrl S</kbd></button></div>
+</footer>
+<div id="drop-overlay" class="drop-overlay" hidden><div class="drop-panel"><span data-icon="upload" aria-hidden="true"></span><strong id="drop-title">松开即可导入</strong><small id="drop-detail"></small></div></div>
+<input id="fixed-file" class="file-input" type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif,.apng,.mp4,.m4v,.webm,.mov,.ogv,.ogg,.pkg,.zl-prelude-windows-scene,.json"><input id="many-files" class="file-input" type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif,.apng,.mp4,.m4v,.webm,.mov,.ogv,.ogg,.pkg,.zl-prelude-windows-scene,.json"><input id="folder-files" class="file-input" type="file" multiple webkitdirectory><input id="options-project-file" class="file-input" type="file" accept=".json,application/json">
+<dialog id="picker" class="sheet"><div class="dialog-head"><div><p class="eyebrow">LIBRARY</p><h2>选择固定素材</h2><p class="hint" id="picker-status" role="status">选定后，保存设置才会生效。</p></div><button id="close-picker" type="button" class="icon-button" aria-label="关闭" data-icon="close"></button></div><div id="picker-grid" class="grid"></div></dialog>
+<dialog id="workshop" class="sheet" aria-labelledby="workshop-title">
+  <div class="dialog-head"><div><p class="eyebrow">WORKSHOP</p><h2 id="workshop-title">从本机创意工坊导入</h2><p id="workshop-hint" class="hint"></p></div><button id="workshop-close" type="button" class="icon-button" aria-label="关闭" data-icon="close"></button></div>
+  <div class="workshop-bar"><label class="search"><span data-icon="search" aria-hidden="true"></span><input id="workshop-search" type="search" placeholder="搜索壁纸名称或编号" autocomplete="off"></label><button id="workshop-refresh" type="button" class="small ghost" data-icon="refresh">重新扫描</button></div>
+  <div id="workshop-grid" class="grid" aria-live="polite"></div>
+  <div class="dialog-foot"><p id="workshop-count" class="hint"></p><div class="actions"><button id="workshop-import" type="button" class="primary" data-icon="download">导入所选</button></div></div>
+</dialog>
+<dialog id="scene-options" class="sheet options-dialog" aria-labelledby="options-title">
+  <div class="dialog-head"><div><p class="eyebrow">SCENE OPTIONS</p><h2 id="options-title">场景选项</h2><p id="options-source" class="hint"></p></div><button id="options-close" type="button" class="icon-button" aria-label="关闭" data-icon="close"></button></div>
+  <div class="options-body">
+    <div class="options-preview"><div id="options-stage" class="options-stage" aria-label="场景实时预览"></div><div class="actions"><button id="options-native-window" type="button" class="small" data-icon="play">在原引擎窗口预览</button><button id="options-native-close" type="button" class="small ghost" hidden>关闭原版窗口</button></div><p class="hint">另开 Wallpaper Engine 窗口，让作者的互动接收真实鼠标。使用已保存的场景选项，不改变当前选材、轮换或桌面壁纸。</p><p id="options-preview-status" class="hint"></p><p id="options-preview-fps" class="hint" hidden></p></div>
+    <div id="options-form" class="options-form"></div>
+  </div>
+  <div class="option-feedback">
+    <div>
+      <p id="options-save-status" role="status" hidden></p>
+      <p id="options-sync-status" role="status" hidden></p>
+    </div>
+    <button id="options-reload" class="small ghost" type="button" hidden>加载最新选项</button>
+  </div>
+  <div class="dialog-foot"><div class="actions"><button id="options-workshop" type="button" class="small" data-icon="search">从本机创意工坊匹配</button><button id="options-project" type="button" class="small" data-icon="file">选择 project.json</button></div><div class="actions"><button id="options-reset" type="button" class="small ghost" data-icon="reset">恢复默认</button><button id="options-save" type="button" class="primary" data-icon="check">保存选项</button></div></div>
+</dialog>
+</body></html>

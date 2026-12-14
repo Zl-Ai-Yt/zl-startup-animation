@@ -1,0 +1,109 @@
+/* Stationary wallpaper below the application surfaces. No blur or frame loop. */
+html[data-zl-prelude-windows-skin] {
+  --zl-prelude-windows-base: 20 18 24;
+  --app-color-background-surface: transparent !important;
+  --app-color-background-surface-under: transparent !important;
+  --app-color-background-editor-opaque: rgb(var(--zl-prelude-windows-base) / 0.32) !important;
+  --app-color-background-card: rgb(var(--zl-prelude-windows-base) / 0.32) !important;
+  --color-token-side-bar-background: transparent !important;
+  --color-token-bg-primary: transparent !important;
+  --color-token-main-surface-primary: transparent !important;
+  --color-surface: transparent !important;
+  --color-surface-secondary: transparent !important;
+  --color-surface-tertiary: rgb(var(--zl-prelude-windows-base) / 0.32) !important;
+  --chat-background-color: transparent !important;
+  --composer-background-color: rgb(var(--zl-prelude-windows-base) / 0.68) !important;
+  --app-shell-panel-background: transparent !important;
+  --app-shell-tab-background: rgb(var(--zl-prelude-windows-base) / 0.32) !important;
+  background: rgb(var(--zl-prelude-windows-base)) !important;
+}
+html[data-zl-prelude-windows-skin][data-theme='light'],
+html[data-zl-prelude-windows-skin]:has(body[data-theme='light']) {
+  --zl-prelude-windows-base: 250 248 251;
+}
+@media (prefers-color-scheme: light) {
+  html[data-zl-prelude-windows-skin]:not([data-theme='dark']):not(:has(body[data-theme='dark'])) {
+    --zl-prelude-windows-base: 250 248 251;
+  }
+}
+html[data-zl-prelude-windows-skin] body {
+  background-color: rgb(var(--zl-prelude-windows-base)) !important;
+  background-image: linear-gradient(
+      rgb(var(--zl-prelude-windows-base) / var(--zl-prelude-windows-wash, 0.58)),
+      rgb(var(--zl-prelude-windows-base) / var(--zl-prelude-windows-wash, 0.58))
+    ),
+    var(--zl-prelude-windows-wallpaper) !important;
+  background-size:
+    100% 100%,
+    var(--zl-prelude-windows-fit, cover) !important;
+  background-position: center !important;
+  background-repeat: no-repeat !important;
+  background-attachment: fixed !important;
+}
+html[data-zl-prelude-windows-skin] :is(#root, [data-app-shell-frame], [data-app-shell-page-surface='true']) {
+  background: transparent !important;
+}
+html[data-zl-prelude-windows-skin] .app-shell-left-panel {
+  background: rgb(var(--zl-prelude-windows-base) / 0.18) !important;
+}
+/* Menus, dialogs and floating panels keep their original opaque theme tokens. */
+/* The player stays in this layer from preload through background playback. */
+.zl-prelude-windows-wallpaper-layer {
+  position: fixed;
+  inset: 0;
+  /* Keep message-list layout and repaints out of the live canvas layer. */
+  contain: strict;
+  isolation: isolate;
+  transform: translateZ(0);
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: rgb(var(--zl-prelude-windows-base));
+  opacity: 0;
+  transition: opacity 120ms linear;
+}
+html[data-zl-prelude-windows-skin] .zl-prelude-windows-wallpaper-layer:has(> [data-background-ready]) {
+  opacity: 1;
+}
+.zl-prelude-windows-wallpaper-layer .zl-prelude-windows-background-player {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: var(--zl-prelude-windows-fit, cover);
+  object-position: center;
+  pointer-events: none;
+}
+.zl-prelude-windows-wallpaper-layer .zl-prelude-windows-background-wash {
+  position: absolute;
+  inset: 0;
+  background: rgb(var(--zl-prelude-windows-base) / var(--zl-prelude-windows-wash, 0.58));
+  pointer-events: none;
+}
+html[data-zl-prelude-windows-skin] body:has(> .zl-prelude-windows-wallpaper-layer) #root {
+  position: relative;
+  z-index: 1;
+}
+/* ChatGPT 26.1201: components inside the main panel that carry their own data-theme (the
+   assistant's messaging page, among others) declare the surface tokens again below the
+   root, opaque (--app-color-background-surface: gray-fixed-900), which hid the wallpaper
+   behind the whole chat. Give them the root's surfaces. Menus and dialogs are portaled
+   outside the main panel and keep their opaque tokens. --zl-prelude-windows-base stays on the root. */
+html[data-zl-prelude-windows-skin] [data-app-shell-main-surface] [data-theme] {
+  --app-color-background-surface: transparent !important;
+  --app-color-background-surface-under: transparent !important;
+  --app-color-background-editor-opaque: rgb(var(--zl-prelude-windows-base) / 0.32) !important;
+  --app-color-background-card: rgb(var(--zl-prelude-windows-base) / 0.32) !important;
+  --color-token-bg-primary: transparent !important;
+  --color-token-main-surface-primary: transparent !important;
+  --color-surface: transparent !important;
+  --color-surface-secondary: transparent !important;
+  --color-surface-tertiary: rgb(var(--zl-prelude-windows-base) / 0.32) !important;
+  --chat-background-color: transparent !important;
+  --composer-background-color: rgb(var(--zl-prelude-windows-base) / 0.68) !important;
+}
+html[data-zl-prelude-windows-skin] [data-app-shell-main-surface] .messaging-root:not([data-floating]),
+html[data-zl-prelude-windows-skin] [data-app-shell-main-surface] :where(.messaging-root:not([data-floating])) .thread-pane {
+  background: transparent !important;
+}

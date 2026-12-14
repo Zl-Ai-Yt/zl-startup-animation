@@ -1,0 +1,1206 @@
+* {
+  box-sizing: border-box;
+}
+:root {
+  color-scheme: dark;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  color: #f7eef2;
+  background: #101013;
+}
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at 48% 42%, #282028 0%, #151317 48%, #101013 85%);
+}
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid #f2aac2;
+  outline-offset: 5px;
+}
+/* 独立预览与素材库共用配色。嵌入启动时保留全屏画布。 */
+:root:has(body:not(.embedded, .native, .settings-only, .intro-active)) {
+  background: #0b0e11;
+}
+body:where(:not(.embedded, .native, .settings-only)) {
+  --accent: #85e6c6;
+  --line: #293139;
+  --muted: #a1afb9;
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+  color: #f2f7f9;
+  background: #0b0e11;
+}
+.preview {
+  width: min(1000px, 94vw, max(320px, calc(150vh - 300px)));
+  padding: 22px 0;
+}
+.preview-heading,
+.preview-identity,
+.controls,
+.playback-buttons,
+.preview-note,
+.preview-note span {
+  display: flex;
+  align-items: center;
+}
+.preview-heading,
+.preview-note {
+  justify-content: space-between;
+}
+.preview-heading {
+  margin-bottom: 17px;
+}
+.preview-identity {
+  gap: 12px;
+  font-size: 18px;
+  letter-spacing: 0.02em;
+}
+.preview-identity strong {
+  font-weight: 600;
+}
+.prelude-mark {
+  width: 31px;
+  height: 31px;
+  display: grid;
+  place-items: center;
+  background: #85e6c6;
+  border-radius: 9px;
+}
+.prelude-mark::before {
+  content: '';
+  width: 15px;
+  height: 16px;
+  background: #0b2221;
+  clip-path: polygon(0 0, 100% 0, 100% 21%, 34% 78%, 100% 78%, 100% 100%, 0 100%, 0 79%, 66% 22%, 0 22%);
+}
+.product,
+.version {
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+.product {
+  border-left: 1px solid #41494f;
+  padding-left: 12px;
+}
+.version {
+  font-family: Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.window {
+  position: relative;
+  aspect-ratio: 3/2;
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid #333d44;
+  border-radius: 16px;
+  background: #0d151a;
+}
+.scene,
+.artwork,
+.shade,
+.scanlines,
+.particles,
+.hud,
+.light-sweep,
+.end-screen {
+  position: absolute;
+  inset: 0;
+}
+.scene {
+  overflow: hidden;
+  z-index: 2;
+  background: #231923;
+  will-change: opacity;
+}
+.artwork {
+  height: 100%;
+  width: 100%;
+  object-fit: fill;
+  object-position: 50% 49%;
+  transform-origin: 56% 52%;
+  will-change: transform, opacity;
+}
+.shade {
+  background: linear-gradient(
+    180deg,
+    rgba(16, 18, 29, 0.63) 0%,
+    rgba(23, 20, 35, 0.09) 24%,
+    transparent 46%,
+    rgba(25, 20, 36, 0.08) 68%,
+    rgba(22, 19, 31, 0.66) 100%
+  );
+  pointer-events: none;
+}
+.scanlines {
+  opacity: 0.055;
+  background: repeating-linear-gradient(transparent 0 3px, #201725 3px 4px);
+  pointer-events: none;
+}
+.light-sweep {
+  inset: -50%;
+  background: linear-gradient(110deg, transparent 43%, #fff4 50%, transparent 57%);
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+.hud {
+  color: #fff3f6;
+  font-family: 'SFMono-Regular', Menlo, monospace;
+  text-shadow: 0 1px 7px #32203066;
+}
+/* HUD characters switched by the compositor (animation.js stackText): every glyph sits
+   where the plain text had it; an invisible copy of the widest glyph keeps the layout. */
+.hud-cell {
+  position: relative;
+  display: inline-block;
+  white-space: pre;
+}
+.hud-sizer {
+  visibility: hidden;
+}
+.hud-glyph {
+  position: absolute;
+  top: 0;
+  left: 0;
+  white-space: pre;
+  opacity: 0;
+}
+.corner {
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  opacity: 0.75;
+  border-color: #fce9f0;
+  border-style: solid;
+  border-width: 0;
+}
+.top-left {
+  top: 19px;
+  left: 19px;
+  border-top-width: 1.5px;
+  border-left-width: 1.5px;
+}
+.top-right {
+  top: 19px;
+  right: 19px;
+  border-top-width: 1.5px;
+  border-right-width: 1.5px;
+}
+.bottom-left {
+  bottom: 19px;
+  left: 19px;
+  border-bottom-width: 1.5px;
+  border-left-width: 1.5px;
+}
+.bottom-right {
+  bottom: 19px;
+  right: 19px;
+  border-bottom-width: 1.5px;
+  border-right-width: 1.5px;
+}
+.sync {
+  position: absolute;
+  top: 8.5%;
+  left: 4%;
+  width: 23%;
+  font-size: clamp(7px, 0.85vw, 10px);
+  letter-spacing: 1.25px;
+}
+.sync-label {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 7px;
+}
+.sync-track {
+  height: 4px;
+  border: 1px solid #ffedf284;
+  background: #291d3025;
+}
+.sync-fill {
+  height: 100%;
+  width: 100%;
+  background: #fff0f6;
+  transform: scaleX(0);
+  transform-origin: left center;
+  box-shadow: 0 0 9px #ffd6e899;
+}
+.sync-phase {
+  display: block;
+  margin-top: 8px;
+  font-size: 7px;
+  letter-spacing: 1.6px;
+  opacity: 0.57;
+}
+.subtitle {
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  bottom: 7.5%;
+  text-align: center;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  font-size: clamp(15px, 1.9vw, 21px);
+  font-weight: 500;
+  letter-spacing: 2px;
+  text-shadow: 0 2px 8px #291225b3;
+  will-change: opacity, transform;
+}
+.coordinates {
+  display: flex;
+  justify-content: space-between;
+  position: absolute;
+  bottom: 3.6%;
+  left: 6%;
+  right: 6%;
+  font-size: 7px;
+  letter-spacing: 1.7px;
+  opacity: 0.48;
+}
+.particle {
+  position: absolute;
+  border-radius: 50%;
+  background: #ffecf4;
+  box-shadow: 0 0 10px #fff7;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+/* 播放区。结束时文字靠左，保留动态背景的中心画面。 */
+.skip {
+  position: absolute;
+  z-index: 5;
+  bottom: 5%;
+  right: 4%;
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 8px;
+  background: #0a1119a8;
+  font-size: 12px;
+  color: #fff;
+  opacity: 0.8;
+}
+.skip:hover,
+.skip:focus-visible {
+  opacity: 1;
+}
+.skip kbd,
+.preview-note kbd {
+  font:
+    11px 'Segoe UI',
+    'Microsoft YaHei UI',
+    sans-serif;
+  line-height: 1.5;
+  border: 1px solid #8295a16b;
+  border-radius: 4px;
+  padding: 0 5px;
+}
+.skip kbd {
+  margin-left: 4px;
+}
+.end-screen {
+  z-index: 1;
+  display: flex;
+  align-items: flex-end;
+  padding: 8%;
+  color: #f8fcff;
+  background: radial-gradient(ellipse at 78% 36%, #235559, #11282f 45%, #0c161e 85%);
+  text-align: left;
+}
+.contour-print {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: #8defd28c;
+  mask-image: linear-gradient(105deg, transparent 23%, #000 67%);
+  pointer-events: none;
+}
+.has-backdrop .end-screen {
+  background: linear-gradient(38deg, #040d16ef 1%, #051119aa 35%, #07141b15 70%, #06111929);
+}
+.has-backdrop .contour-print {
+  display: none;
+}
+.end-copy {
+  position: relative;
+  display: grid;
+  justify-items: start;
+  gap: clamp(10px, 2vw, 22px);
+}
+.end-description {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #c4ffeb;
+  font-size: 14px;
+  font-weight: 500;
+  text-shadow: 0 1px 5px #06111d99;
+}
+.end-description::before {
+  content: '';
+  width: 22px;
+  height: 2px;
+  background: currentColor;
+}
+.end-screen h1 {
+  font-size: clamp(26px, 4.4vw, 52px);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.035em;
+  margin: 0;
+  text-shadow: 0 1px 12px #05232e88;
+}
+.replay-end,
+.settings-actions button {
+  border: 0;
+  border-radius: 9px;
+  background: #85e6c6;
+  padding: 0 19px;
+  min-height: 42px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #06221d;
+}
+.replay-end {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 7px;
+}
+.replay-end span {
+  width: 11px;
+  height: 13px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.replay-end:hover,
+.settings-actions button:hover {
+  background: #a0f2d7;
+}
+.controls {
+  gap: 20px;
+  margin-top: 15px;
+  padding: 10px 16px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: #151a20;
+}
+.playback-buttons {
+  gap: 6px;
+}
+.controls button {
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 13px;
+  white-space: nowrap;
+  height: 35px;
+}
+.controls button:hover:enabled {
+  background: #2b343e;
+}
+#replay {
+  width: 35px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--accent);
+}
+#replay svg {
+  width: 22px;
+  height: 22px;
+}
+#pause {
+  background: #222a32;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-width: 92px;
+}
+#pause::before {
+  content: '';
+  background: currentColor;
+  width: 10px;
+  height: 12px;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.preview:has(.window[data-playing='true']) #pause::before {
+  clip-path: polygon(0 0, 35% 0, 35% 100%, 65% 100%, 65% 0, 100% 0, 100% 100%, 0 100%);
+}
+#pause:disabled {
+  color: var(--muted);
+  background: none;
+  cursor: default;
+}
+#pause:disabled::before {
+  height: 10px;
+  border-radius: 2px;
+  clip-path: none;
+}
+#timeline {
+  flex: 1;
+  min-width: 30px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+#elapsed {
+  font:
+    13px Consolas,
+    monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#elapsed span {
+  color: var(--muted);
+}
+.preview-note {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 13px 3px 0;
+}
+.preview-note span {
+  gap: 7px;
+}
+.preview-note kbd + kbd {
+  margin-left: 10px;
+}
+.finished .scene {
+  pointer-events: none;
+}
+.finished .skip {
+  display: none;
+}
+#asset-error {
+  position: absolute;
+  z-index: 10;
+  top: 40%;
+  left: 10%;
+  right: 10%;
+  padding: 20px;
+  background: #181e25;
+  border-radius: 10px;
+  color: #ffccbe;
+}
+body.native {
+  background: transparent;
+  min-height: 0;
+}
+body.native .preview {
+  padding: 0;
+  width: 100vw;
+  height: 100vh;
+}
+body.native .preview-heading,
+body.native .controls,
+body.native .preview-note {
+  display: none;
+}
+body.native .window {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+body.native .sync {
+  font-size: 10px;
+}
+body.native .subtitle {
+  font-size: 20px;
+}
+body.native .native-launch {
+  display: block;
+}
+body.native .end-screen .native-launch {
+  margin-top: 18px;
+  border: 0;
+  background: none;
+  color: #c59aae;
+  font-size: 12px;
+}
+body.launch-mode .replay-end {
+  display: none;
+}
+@media (max-width: 620px), (max-height: 580px) {
+  .preview {
+    width: min(95vw, max(310px, calc(150vh - 198px)));
+    padding: 9px 0;
+  }
+  .preview-heading {
+    margin-bottom: 9px;
+  }
+  .preview-identity {
+    gap: 8px;
+    font-size: 15px;
+  }
+  .prelude-mark {
+    width: 25px;
+    height: 25px;
+    border-radius: 7px;
+  }
+  .product,
+  .preview-note {
+    display: none;
+  }
+  .controls {
+    margin-top: 10px;
+    gap: 8px;
+    padding: 6px 9px 6px 4px;
+  }
+  .playback-buttons {
+    gap: 2px;
+  }
+  #pause {
+    min-width: 70px;
+    font-size: 12px;
+    padding: 0 5px;
+    gap: 5px;
+  }
+  #elapsed {
+    font-size: 11px;
+  }
+  .end-copy {
+    gap: 9px;
+  }
+  .end-description {
+    font-size: 12px;
+  }
+  .replay-end {
+    margin-top: 3px;
+    min-height: 34px;
+    font-size: 13px;
+    padding: 0 13px;
+  }
+  .sync {
+    width: 29%;
+    top: 11%;
+    font-size: 7px;
+  }
+  .corner {
+    width: 21px;
+    height: 21px;
+  }
+  .subtitle {
+    font-size: 15px;
+    bottom: 10%;
+  }
+  .coordinates {
+    font-size: 5px;
+    letter-spacing: 1px;
+  }
+  .sync-phase {
+    font-size: 5px;
+  }
+}
+@media (max-width: 420px), (max-height: 410px) {
+  .skip kbd {
+    display: none;
+  }
+  .end-screen {
+    padding: 6%;
+  }
+  .end-screen h1 {
+    font-size: 22px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .artwork,
+  .particle,
+  .light-sweep {
+    will-change: auto;
+  }
+  .scanlines {
+    display: none;
+  }
+}
+/* Keep the completed screen out of keyboard navigation during playback. */
+.end-screen {
+  visibility: hidden;
+}
+.finished .end-screen {
+  visibility: visible;
+}
+.scanlines {
+  opacity: 0.022;
+}
+/* Boot sequence: one shared clock drives every stage, including stroke drawing. */
+.scene {
+  background: #08060d;
+}
+.artwork {
+  opacity: 0;
+  object-position: 50% 50%;
+  transform-origin: 50% 50%;
+}
+.line-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+}
+.contour-layers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  will-change: opacity;
+}
+.contour-motion {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  will-change: opacity;
+  contain: paint;
+}
+.background-fit-setting {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  align-items: center;
+  margin-top: 16px;
+  font-size: 12px;
+  color: #c7aebb;
+}
+.background-fit-setting select {
+  background: #241b26;
+  color: #eddfe9;
+  border: 1px solid #63465c88;
+  border-radius: 5px;
+  padding: 7px;
+  font: inherit;
+  max-width: 100%;
+}
+.background-fit-setting small {
+  grid-column: 1/-1;
+  font-size: 10px;
+  color: #96788e;
+  line-height: 1.6;
+}
+.transition-flash {
+  display: none;
+}
+
+/* 预览覆盖层不改变线稿画布、原图和收拢的几何参数。 */
+body:not(.embedded, .native) .hud {
+  font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+  color: #fff;
+}
+body:not(.embedded, .native) .corner {
+  display: none;
+}
+body:not(.embedded, .native) .sync {
+  width: clamp(118px, 20%, 182px);
+  top: 5%;
+  left: 4%;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 3px #0b1219;
+}
+body:not(.embedded, .native) .sync-phase {
+  font-size: 11px;
+  letter-spacing: 0;
+  opacity: 0.92;
+}
+body:not(.embedded, .native) .sync-track {
+  height: 3px;
+  border: 0;
+  background: #ffffff4f;
+}
+body:not(.embedded, .native) .sync-fill {
+  background: #85e6c6;
+  box-shadow: none;
+}
+body:not(.embedded, .native) .subtitle {
+  color: #fff;
+  bottom: max(12%, 44px);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-shadow:
+    0 1px 4px #021420,
+    0 2px 16px #021420ab;
+}
+body:not(.embedded, .native) .coordinates {
+  font:
+    11px Consolas,
+    monospace;
+  letter-spacing: 0.03em;
+  left: 4%;
+  right: auto;
+  bottom: 5%;
+  opacity: 0.85;
+}
+body:not(.embedded, .native) .coordinates > span:first-child {
+  display: none;
+}
+body:not(.embedded, .native) :is(button, input):focus-visible {
+  outline-color: #85e6c6;
+  outline-offset: 3px;
+}
+body.embedded .skip,
+body.native .skip {
+  background: transparent;
+  font-size: 10px;
+  opacity: 0.5;
+}
+body.embedded .skip:hover,
+body.native .skip:hover {
+  opacity: 0.85;
+}
+.hud,
+.shade {
+  opacity: 0;
+}
+#image-settings {
+  display: none;
+  position: absolute;
+  z-index: 5;
+  top: clamp(12px, 2.5vw, 24px);
+  right: clamp(12px, 2.5vw, 24px);
+  background: #0e1924d9;
+  border: 1px solid #ffffff38;
+  border-radius: 8px;
+  color: #f2f9fa;
+  font-size: 13px;
+  padding: 8px 13px;
+  gap: 8px;
+  align-items: center;
+}
+#image-settings svg {
+  width: 16px;
+  height: 16px;
+}
+#image-settings:hover {
+  background: #243a41;
+}
+body.launch-mode #image-settings {
+  display: none;
+}
+#settings-dialog {
+  font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+  color: #edf6f9;
+  background: #151b21;
+  border: 1px solid #36424d;
+  border-radius: 16px;
+  width: min(440px, 93vw);
+  max-height: 92vh;
+  padding: 28px;
+  box-shadow: 0 18px 50px #0007;
+  overflow: auto;
+}
+#settings-dialog::backdrop {
+  background: #04080dbf;
+}
+#settings-title {
+  margin: 0 26px 0 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+.settings-description {
+  font-size: 14px;
+  color: #c6d2da;
+  line-height: 1.8;
+  margin: 14px 0;
+}
+.settings-close {
+  position: absolute;
+  right: 14px;
+  top: 15px;
+  width: 34px;
+  height: 34px;
+  font-size: 24px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: #c7d5da;
+}
+.settings-close:hover {
+  background: #2b343e;
+}
+.image-choices {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+.image-choice {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  padding: 12px;
+  background: #241b26;
+  border: 1px solid #63465c66;
+  border-radius: 8px;
+  cursor: pointer;
+  overflow: hidden;
+}
+.image-choice > img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 3/2;
+  object-fit: fill;
+  border-radius: 4px;
+  margin-bottom: 14px;
+}
+.image-choice > span {
+  font-size: 13px;
+}
+.image-choice > small {
+  font-size: 10px;
+  color: #a18a99;
+  margin: 7px 0 16px;
+}
+.image-choice .choose-label {
+  font-size: 11px;
+  color: #edb4d0;
+}
+.image-choice input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.image-choice:focus-within {
+  outline: 2px solid #d8a4bf;
+  outline-offset: 2px;
+}
+#settings-status {
+  font-size: 13px;
+  color: #9babb7;
+  line-height: 1.75;
+  margin: 0 0 22px;
+}
+.settings-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.settings-actions button:disabled {
+  opacity: 0.4;
+  cursor: wait;
+}
+body.embedded {
+  background: #08060d;
+  min-height: 0;
+}
+body.embedded .preview {
+  padding: 0;
+  width: 100vw;
+  height: 100vh;
+}
+body.embedded .preview-heading,
+body.embedded .controls,
+body.embedded .preview-note {
+  display: none;
+}
+body.embedded .window {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+body.embedded .scene {
+  inset: 0;
+}
+body.embedded #image-settings {
+  top: 40px;
+}
+body.embedded .window:before {
+  content: '';
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 32px;
+  -webkit-app-region: drag;
+  pointer-events: none;
+}
+.scene {
+  transform-origin: 50% 50%;
+  will-change: transform, opacity;
+}
+.line-art {
+  will-change: opacity;
+}
+.shutter-line {
+  position: absolute;
+  z-index: 4;
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: #fff9fd;
+  box-shadow:
+    0 0 6px #fff,
+    0 0 18px #f5cee8;
+  opacity: 0;
+  transform-origin: center;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.closing .end-screen {
+  visibility: visible;
+}
+.closing #image-settings,
+.closing .skip {
+  visibility: hidden;
+}
+body.embedded.closing,
+body.native.closing,
+body.embedded.closing .window,
+body.native.launch-mode.closing .window {
+  background: transparent;
+}
+body.embedded.transition-ready,
+body.native.launch-mode.transition-ready,
+body.embedded.transition-ready .window,
+body.native.launch-mode.transition-ready .window {
+  background: transparent;
+}
+body.embedded .end-screen,
+body.native.launch-mode.closing .end-screen {
+  visibility: hidden;
+}
+:root:has(body.embedded.closing),
+:root:has(body.native.launch-mode.closing) {
+  background: transparent;
+}
+:root:has(body.embedded.transition-ready),
+:root:has(body.native.launch-mode.transition-ready) {
+  background: transparent;
+}
+.finished #image-settings {
+  display: flex;
+  visibility: visible;
+}
+#restore-appearance {
+  margin-top: 20px;
+  width: 100%;
+  border: 0;
+  background: none;
+  color: #ad95a7;
+  font-size: 11px;
+  padding: 8px;
+}
+#restore-appearance[hidden] {
+  display: none;
+}
+.wallpaper-setting {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  margin-top: 20px;
+  font-size: 12px;
+  color: #c7aebb;
+}
+.wallpaper-setting input {
+  grid-column: 1/-1;
+  width: 100%;
+  accent-color: #d7a4c0;
+}
+.wallpaper-setting small {
+  grid-column: 1/-1;
+  color: #a18a99;
+  font-size: 10px;
+  line-height: 1.6;
+}
+.wallpaper-setting output {
+  font:
+    11px Menlo,
+    monospace;
+}
+.text-settings {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px 16px;
+  margin-top: 20px;
+}
+.text-settings label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  color: #c7aebb;
+}
+.text-settings input {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 11px;
+  border: 1px solid #63465c;
+  border-radius: 6px;
+  background: #241b26;
+  color: #f7eef2;
+  font: inherit;
+  font-size: 13px;
+}
+.text-settings small {
+  font-size: 10px;
+  color: #a18a99;
+}
+.text-wide {
+  grid-column: 1/-1;
+}
+.subtitle {
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+@media (max-width: 480px) {
+  .text-settings {
+    grid-template-columns: 1fr;
+  }
+  #settings-dialog {
+    padding: 24px 18px;
+  }
+  .settings-actions {
+    gap: 8px;
+  }
+  .settings-actions button {
+    padding: 10px 8px;
+  }
+}
+/* The standalone settings window stays on this panel after saving. */
+/* The first paint is the native ChatGPT mark, before scripts or artwork decode. */
+.brand-intro {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  background: #000;
+  pointer-events: none;
+  /* Looks fully opaque (every pixel rounds to the same value), but the compositor no
+     longer treats the scene underneath as hidden, so that scene is rasterised and drawn
+     while the mark stands still. With a truly opaque layer that work started in the
+     frame the mark began to dissolve, and the first frames of the dissolve were dropped. */
+  opacity: 0.999;
+}
+.brand-intro svg {
+  display: block;
+  width: 56px;
+  height: 56px;
+}
+body.embedded.intro-active .brand-intro {
+  -webkit-app-region: drag;
+}
+.brand-intro[hidden] {
+  display: none;
+}
+body.intro-active {
+  background: #000;
+}
+body.intro-active .window {
+  isolation: auto;
+}
+body.intro-active .preview-heading,
+body.intro-active .controls,
+body.intro-active .preview-note,
+body.intro-active #image-settings {
+  visibility: hidden;
+}
+/* The opaque fixed logo covers the scene while its first canvas draw is prepared. */
+body.intro-active .shutter-line,
+body.intro-active .end-screen {
+  visibility: hidden !important;
+}
+html:has(body.intro-active) {
+  overflow: hidden;
+  background: #000;
+}
+/* Keep the existing skip target above the logo; Escape also remains available. */
+body.intro-active .skip {
+  position: fixed;
+  z-index: 21;
+  right: 4%;
+  bottom: 5%;
+  opacity: 0 !important;
+}
+body.intro-active .skip:focus-visible {
+  opacity: 0.5 !important;
+}
+body.settings-only {
+  background: #18131b;
+  min-height: 100vh;
+}
+body.settings-only .preview {
+  width: 100%;
+  padding: 0;
+}
+body.settings-only .window {
+  min-height: 100vh;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+body.settings-only .preview-heading,
+body.settings-only .controls,
+body.settings-only .preview-note,
+body.settings-only .scene,
+body.settings-only .end-screen,
+body.settings-only .shutter-line,
+body.settings-only .skip,
+body.settings-only #image-settings {
+  display: none;
+}
+body.settings-only #settings-dialog {
+  width: min(590px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  margin: auto;
+  border-color: #66506066;
+  box-shadow: none;
+}
+body.settings-only #settings-dialog::backdrop {
+  background: #18131b;
+  backdrop-filter: none;
+}
+
+#settings-preview-hint {
+  font-size: 11px;
+  color: #b397a8;
+  line-height: 1.7;
+  margin: 12px 0 0;
+}
+
+.preview-backdrop,
+.preview-backdrop > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.preview-backdrop {
+  overflow: hidden;
+  background: #08060d;
+}
+.preview-backdrop > * {
+  object-fit: var(--backdrop-fit, cover);
+}
+.preview-backdrop .motion-art {
+  opacity: 0;
+  transition: opacity 120ms linear;
+}
+.preview-backdrop .motion-art[data-background-ready] {
+  opacity: 1;
+}

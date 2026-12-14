@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ZL-Prelude-Windows v1.0.0 · 互动场景预览</title><link rel="stylesheet" href="/tools/library-settings.css"><script src="/native-scene-playback.js" defer></script><script src="/scene-timing.js" defer></script><script src="/extension/scene-input.js" defer></script><script src="/tools/scene-compat-loader.js" defer></script><script src="/tools/scene-preview.js" defer></script></head>
+<body class="preview-page">
+<header class="topbar">
+  <div class="brand"><span class="brand-mark" aria-hidden="true"></span><div><p class="eyebrow">INTERACTIVE SCENE</p><h1 class="scene-preview-title" id="scene-title">正在读取场景…</h1></div></div>
+  <div class="topbar-meta"><span class="pill" id="scene-compatibility">兼容性检查</span></div>
+</header>
+<main>
+  <section class="card"><div class="scene-preview-stage" id="scene-stage" aria-label="互动背景预览"></div><p class="hint" id="scene-description"></p><p class="hint compatibility-note" id="scene-compatibility-note" hidden></p><p class="hint">预览不消耗轮换次数。场景脚本、音频律动与作者选项按设置页中的配置运行；按钮、链接和输入控件继续正常操作。</p></section>
+  <section class="card"><div class="card-head"><h2>播放状态</h2><div class="actions"><button id="scene-pause" type="button" disabled>暂停</button><button id="scene-retry" type="button">重新加载</button></div></div><p id="scene-message" role="status">正在加载选定素材…</p><p id="scene-summary" class="hint"></p><details class="scene-diagnostic-details"><summary>详细诊断</summary><pre class="scene-preview-status" id="scene-diagnostics"></pre></details></section>
+</main>
+</body></html>

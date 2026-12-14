@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'">
+  <title>启动动画预览 · ZL-Prelude-Windows v1.0.0</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="playback-settings.js" defer></script>
+  <script src="scene-timing.js" defer></script>
+  <script src="extension/scene-input.js" defer></script>
+  <script src="native-scene-playback.js" defer></script>
+  <script src="media-playback.js" defer></script>
+  <script src="contour-geometry.js" defer></script>
+  <script src="animation.js" defer></script>
+</head>
+<body class="intro-active">
+  <div class="brand-intro" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 21 21" fill="none">
+  <path fill="#ffffff" d="__LOCAL_STARTUP_MARK__"/>
+</svg>
+  </div>
+  <main class="preview">
+    <header class="preview-heading">
+      <div class="preview-identity">
+        <span class="prelude-mark" aria-hidden="true"></span>
+        <strong>启动动画预览</strong>
+        <span class="product">ZL-Prelude-Windows</span>
+      </div>
+      <span class="version">v1.0.0</span>
+    </header>
+    <section class="window" aria-label="启动动画播放器" data-intro-duration="0.5" data-total-duration="7.42" data-stage="intro" data-elapsed="0.00">
+      <div class="end-screen" aria-live="polite">
+        <svg class="contour-print" aria-hidden="true" viewBox="0 0 960 640" preserveAspectRatio="xMidYMid slice" fill="none" stroke="currentColor" stroke-width="1">
+          <g transform="translate(762 258) rotate(-32)">
+            <ellipse cx="0" cy="0" rx="154" ry="72" transform="rotate(-32)"/>
+            <ellipse cx="-5" cy="2" rx="166" ry="79" transform="rotate(-29)"/>
+            <ellipse cx="-10" cy="4" rx="178" ry="86" transform="rotate(-26)"/>
+            <ellipse cx="-15" cy="6" rx="190" ry="93" transform="rotate(-23)"/>
+            <ellipse cx="-20" cy="8" rx="202" ry="100" transform="rotate(-20)"/>
+            <ellipse cx="-25" cy="10" rx="214" ry="107" transform="rotate(-17)"/>
+            <ellipse cx="-30" cy="12" rx="226" ry="114" transform="rotate(-14)"/>
+            <ellipse cx="-35" cy="14" rx="238" ry="121" transform="rotate(-11)"/>
+            <ellipse cx="-40" cy="16" rx="250" ry="128" transform="rotate(-8)"/>
+            <ellipse cx="-45" cy="18" rx="262" ry="135" transform="rotate(-5)"/>
+            <ellipse cx="-50" cy="20" rx="274" ry="142" transform="rotate(-2)"/>
+            <ellipse cx="-55" cy="22" rx="286" ry="149" transform="rotate(1)"/>
+            <ellipse cx="-60" cy="24" rx="298" ry="156" transform="rotate(4)"/>
+            <ellipse cx="-65" cy="26" rx="310" ry="163" transform="rotate(7)"/>
+            <ellipse cx="-70" cy="28" rx="322" ry="170" transform="rotate(10)"/>
+            <ellipse cx="-75" cy="30" rx="334" ry="177" transform="rotate(13)"/>
+            <ellipse cx="-80" cy="32" rx="346" ry="184" transform="rotate(16)"/>
+            <ellipse cx="-85" cy="34" rx="358" ry="191" transform="rotate(19)"/>
+            <ellipse cx="-90" cy="36" rx="370" ry="198" transform="rotate(22)"/>
+            <ellipse cx="-95" cy="38" rx="382" ry="205" transform="rotate(25)"/>
+          </g>
+        </svg>
+        <div class="end-copy">
+          <p class="end-description">预览完成</p>
+          <h1>欢迎你的到来</h1>
+          <button class="replay-end" type="button"><span aria-hidden="true"></span>重新播放</button>
+        </div>
+      </div>
+      <div class="scene" aria-hidden="true">
+        <img class="artwork" alt="" decoding="async" fetchpriority="high">
+        <canvas class="line-art" width="1536" height="1024"></canvas>
+        <div class="shade"></div>
+        <div class="scanlines"></div>
+        <div class="light-sweep"></div>
+        <div class="particles"></div>
+        <div class="hud">
+          <div class="corner top-left"></div><div class="corner top-right"></div>
+          <div class="corner bottom-left"></div><div class="corner bottom-right"></div>
+          <div class="sync">
+            <div class="sync-label"><span>画面进度</span><span id="ratio">00.00%</span></div>
+            <div class="sync-track"><div class="sync-fill"></div></div>
+            <span class="sync-phase">勾勒轮廓</span>
+          </div>
+          <div class="subtitle"><span id="subtitle">欢迎你的到来</span></div>
+          <div class="coordinates"><span>ZL-Prelude-Windows</span><span id="timecode">00:00:00</span></div>
+        </div>
+        <div class="transition-flash" aria-hidden="true"></div>
+      </div>
+      <div class="shutter-line" aria-hidden="true"></div>
+      <button id="image-settings" type="button">
+        <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+          <line x1="2" y1="6" x2="5" y2="6"/><circle cx="7.5" cy="6" r="2.5"/><line x1="10" y1="6" x2="18" y2="6"/>
+          <line x1="2" y1="14" x2="10" y2="14"/><circle cx="12.5" cy="14" r="2.5"/><line x1="15" y1="14" x2="18" y2="14"/>
+        </svg>
+        预览设置
+      </button>
+      <button class="skip" type="button" title="跳过本次播放（Esc）" aria-label="跳过本次播放">跳过 <kbd>Esc</kbd></button>
+      <p id="asset-error" hidden>未能读取画面。请在素材库中检查当前选择，保存后重新预览。</p>
+      <dialog id="settings-dialog" aria-labelledby="settings-title">
+        <button class="settings-close" type="button" aria-label="关闭预览设置">×</button>
+        <h2 id="settings-title">调整预览内容</h2>
+        <p class="settings-description">在素材库中选择背景，编辑字幕或调整播放速度。也可以双击文件夹里的「修改图片配置.bat」打开素材库。</p>
+        <p id="settings-status" role="status">保存后，预览会自动刷新。</p>
+        <div class="settings-actions"><button id="open-library" type="button" hidden>前往素材库</button></div>
+        <button id="restore-appearance" type="button" hidden>恢复 ChatGPT 默认外观</button>
+      </dialog>
+    </section>
+    <footer class="controls" aria-label="播放控制">
+      <div class="playback-buttons">
+        <button id="replay" type="button" title="从头播放" aria-label="从头播放">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="8" stroke-dasharray="41 10" transform="rotate(-143 12 12)"/>
+            <polyline points="5.5,3.2 5.5,7.5 9.8,7.5"/>
+          </svg>
+        </button>
+        <button id="pause" type="button">暂停播放</button>
+      </div>
+      <input id="timeline" aria-label="预览播放位置（秒）" type="range" min="0" max="6.92" step="0.01" value="0">
+      <output id="elapsed" for="timeline">00.0 <span>/ 6.9s</span></output>
+      <button class="native-launch" type="button" hidden>启动 ChatGPT 并播放动画</button>
+    </footer>
+    <div class="preview-note">
+      <span>拖动进度条定位画面</span>
+      <span><kbd>空格</kbd> 播放或暂停 <kbd>Esc</kbd> 跳过</span>
+    </div>
+  </main>
+</body>
+</html>
