@@ -18,4 +18,10 @@ try {
     Add-Type -AssemblyName System.Windows.Forms
     $single=([Windows.Forms.Screen]::AllScreens.Length -eq 1)
 } catch {}
-[pscustomobject]@{ running=$running; single=$single } | ConvertTo-Json -Compress
+# Read the numeric Windows version resource only after the publisher/signature checks.
+$v=[System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+[pscustomobject]@{
+    running=$running
+    single=$single
+    fileVersion=@($v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart, $v.FilePrivatePart)
+} | ConvertTo-Json -Compress

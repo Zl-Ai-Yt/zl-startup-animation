@@ -3,11 +3,16 @@
 </p>
 
 <h1 align="center">ZL-Prelude-Windows</h1>
-<p align="center"><strong>v1.0.0 · Windows 启动动画与聊天背景</strong><br>作者 Zl-Ai-Yt　·　个人非商业使用</p>
+<p align="center"><strong>v1.0.1 · Windows 启动动画与聊天背景</strong><br>作者 Zl-Ai-Yt　·　个人非商业使用</p>
 
 **简体中文** · [English](README.en.md)　|　[快速上手](#快速上手)　[素材与互动](#素材与互动)　[恢复与更新](#恢复与更新)　[风险提示与免责声明](#风险提示与免责声明)
 
 用一张图片、一段视频或一幅互动场景，制作从线稿到彩色画面的启动动画。进入 ChatGPT 后，同一素材可以继续作为聊天背景。支持固定单个素材，也可以每次全新启动时轮换。
+
+> [!NOTE]
+> **v1.0.1 安装修订**　基于 v1.0.0，仅修复 Wallpaper Engine 安装兼容问题。启动器、取帧器和动画保持不变，部分界面仍显示 v1.0.0。
+>
+> 使用互动场景需要通过 Steam 安装 **Wallpaper Engine 2.9.23 或更高的兼容版本**。检测到旧版时，请先在 Steam 中完成更新，再重新运行 `安装.bat`。发行包不含引擎或 ChatGPT 图标，安装时从本机读取。请勿从其他版本复制 DLL。
 
 > [!IMPORTANT]
 > 这是 Zl-Ai-Yt 独立开发的非官方工具，与 OpenAI、Valve（Steam）及 Wallpaper Engine 团队无隶属关系，未获其官方背书。使用前请阅读[风险提示与免责声明](#风险提示与免责声明)。
@@ -21,12 +26,12 @@
 | 系统 | x64 Windows，具备 Windows PowerShell 和 .NET Framework 4.x。动态场景还要求系统及显卡驱动支持 Windows 图形捕获和 Direct3D 11。 |
 | 桌面应用 | 需要本机已安装、签名可验证并带所需资源和 Node 运行环境的兼容版 ChatGPT 桌面应用。网页版不能代替。 |
 | 设置与预览 | Microsoft Edge 或 Google Chrome。设置使用独立的本机浏览器配置。无需另装开发工具。 |
-| 互动场景 | 需自行通过 Steam 合法安装 Wallpaper Engine。只用普通图片或视频可跳过引擎准备。 |
+| 互动场景 | 需使用本人通过 Steam 合法安装的兼容新版 Wallpaper Engine。未安装引擎且只用图片或视频时，可在提示选择目录时直接回车跳过。 |
 | 保存位置 | 使用本人可写、长期固定的本地短路径，为引擎副本、原始素材、封面与缓存预留空间。 |
 
 ### 1. 下载并解压
 
-1. 在本项目 GitHub 页面打开 **Releases → v1.0.0 → Assets**，下载 **`ZL-Prelude-Windows.zip`**。GitHub 自动生成的 `Source code` 是开发源码。
+1. 在本项目 GitHub 页面打开 **Releases → 最新版 → Assets**，下载 **`ZL-Prelude-Windows.zip`**。GitHub 自动生成的 `Source code` 是开发源码。
 2. 先把 ZIP **全部解压**到独立目录，例如 `D:\ZLPrelude`。不要在压缩包内直接运行，也不要解压到 ChatGPT 或 Wallpaper Engine 安装目录。确认 `安装.bat`、`extension` 和 `tools` 在同一层。
 3. 首次使用前保存工作，确认能从原入口启动 ChatGPT，再完全退出它，包括托盘。需要自动导入壁纸时，先启动 Wallpaper Engine，在主屏应用想用的壁纸。
 
@@ -35,7 +40,8 @@
 双击 **`安装.bat`**。这一步不会接管快捷方式。
 
 - **所有用户**　脚本检查本机应用签名和资源，从本机读取图标和开场图形，生成 `assets/chatgpt.ico` 与 `index.html`。找不到匹配资源时会中止，请勿下载陌生文件补齐。
-- **使用 Wallpaper Engine**　脚本会查找 Steam 库，校验并复制所需组件到 `Windows/wallpaper-engine/`。未找到时，输入包含 `wallpaper64.exe` 的文件夹路径，也可将该文件夹拖到 `安装.bat` 上。首次复制可能需要一些时间。
+- **使用 Wallpaper Engine**　脚本会查找 Steam 库，校验并复制所需组件到 `Windows/wallpaper-engine/`。首次复制可能需要一些时间。
+- **有多个 Steam 库、未找到引擎，或更新后仍提示旧版**　在 Steam 库中右键 Wallpaper Engine，选择「管理 → 浏览本地文件」。等 Steam 更新完成后，将包含 `wallpaper64.exe` 的安装文件夹拖到 `安装.bat` 上。不要选本项目的 `Windows/wallpaper-engine/` 副本。
 - **只用图片或视频**　确认已看到图标和启动标志准备成功的提示。若脚本询问引擎目录，直接回车即可跳过。出现“未安装引擎”后可继续第 3 步。
 - **首张壁纸**　首次完成引擎准备、尚无素材库且未做过首次选择时，只尝试导入主屏当前壁纸，设为「固定单个素材」。无法确认主屏当前项、文件缺失或格式不支持时留空，不会从其他屏幕或工坊随便挑一张。已有素材库会保留。
 

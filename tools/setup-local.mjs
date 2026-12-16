@@ -21,7 +21,8 @@ const binaries = [
   'assimp-vc143-mt64.dll',
   'd3dcompiler_47.dll',
   'dxcompiler.dll',
-  'dxil.dll',
+  'd3dcompiler_47_nitro.dll',
+  'weshadercompiler64.dll',
   'FreeImage64.dll',
   'mediaextensions64.dll',
   'resourcecompiler64.exe',
@@ -29,6 +30,9 @@ const binaries = [
   'scenescript64.dll',
   'steam_api64.dll'
 ];
+const editorNotice = 'bin/licenses/licenses_editor_extensions.html';
+const updateEngine = '请先在 Steam 中将 Wallpaper Engine 更新至 2.9.23 或更高版本，再重新运行「安装.bat」。';
+const checkEngine = '如果已更新，请在 Steam 中验证文件完整性，并确认选中了新版安装目录。';
 const allowedAssets = new Set([
   'effects',
   'fonts',
@@ -102,14 +106,41 @@ function inside(dir, path) {
   const rel = relative(dir, path);
   return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep);
 }
+function requireCurrentVersion(parts) {
+  if (!parts[0] || !parts.every(n => Number.isInteger(n) && n >= 0 && n <= 65535))
+    throw Error('无法识别 Wallpaper Engine 版本。' + updateEngine + checkEngine);
+  const [major, minor, patch] = parts;
+  if (major < 2 || (major === 2 && (minor < 9 || (minor === 9 && patch < 23))))
+    throw Error('检测到旧版 Wallpaper Engine ' + parts.join('.') + '。' + updateEngine + checkEngine);
+}
+
 async function verifyEngine(source) {
   await checkPath(source);
   await checkPath(join(source, 'bin'));
-  for (const file of ['wallpaper64.exe', ...binaries.map(b => 'bin/' + b)]) {
-    if (!(await info(join(source, file)))?.size) throw Error('缺少文件 ' + file + '，请在 Steam 中验证文件。');
+  const exe = await info(join(source, 'wallpaper64.exe'));
+  if (!exe?.isFile() || !exe.size) throw Error('缺少有效的 wallpaper64.exe。' + updateEngine + checkEngine);
+  // Reject old installations before probing DLLs that they never shipped.
+  // A positive match is not sufficient: verify the signed executable below.
+  const versionFile = join(source, 'version.json');
+  const checked = new Map([
+    ['wallpaper64.exe', exe],
+    ['version.json', await info(versionFile)]
+  ]);
+  const manifest = await json(versionFile).catch(() => null);
+  const version = manifest?.version;
+  if (typeof version !== 'string' || !/^(?:0|[1-9]\d{0,4})(?:\.(?:0|[1-9]\d{0,4})){2}$/.test(version))
+    throw Error('无法识别 Wallpaper Engine 的 version.json。' + updateEngine + checkEngine);
+  requireCurrentVersion(version.split('.').map(Number));
+  for (const name of binaries) {
+    const file = await info(join(source, 'bin', name));
+    if (!file?.isFile() || !file.size)
+      throw Error('缺少文件或文件无效 bin/' + name + '。' + updateEngine + checkEngine);
+    checked.set('bin/' + name, file);
   }
-  await checkPath(join(source, 'bin', 'steam_appid.txt'));
-  if ((await readFile(join(source, 'bin', 'steam_appid.txt'), 'utf8')).trim() !== '431960')
+  const appId = join(source, 'bin', 'steam_appid.txt');
+  await checkPath(appId);
+  checked.set('bin/steam_appid.txt', await info(appId));
+  if ((await readFile(appId, 'utf8')).trim() !== '431960')
     throw Error('所选目录不是 Wallpaper Engine。');
   const ps = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const { stdout } = await run(
@@ -121,7 +152,26 @@ async function verifyEngine(source) {
       timeout: 90000
     }
   );
-  return JSON.parse(stdout.replace(/^\uFEFF/, ''));
+  const status = JSON.parse(stdout.replace(/^\uFEFF/, ''));
+  // The signed program encodes release 2.9.23 as 2.9.0.23, not 2.9.23.0.
+  const pe = status?.fileVersion;
+  if (!Array.isArray(pe) || pe.length !== 4 || pe[2] !== 0)
+    throw Error('无法识别已签名的 Wallpaper Engine 程序版本。' + updateEngine + checkEngine);
+  const signed = [pe[0], pe[1], pe[3]];
+  requireCurrentVersion(signed);
+  if (signed.join('.') !== version) throw Error('Wallpaper Engine 的程序和版本文件不一致。' + updateEngine + checkEngine);
+  // Steam can replace the engine while we enumerate and copy its assets.
+  async function confirmUnchanged() {
+    for (const [name, before] of checked) {
+      const after = await info(join(source, name));
+      if (
+        !before || !after || before.ino !== after.ino || before.size !== after.size ||
+        before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs
+      )
+        throw Error('Steam 正在更新 Wallpaper Engine。请等待更新完成，再重新运行「安装.bat」。');
+    }
+  }
+  return { status, confirmUnchanged };
 }
 
 async function engineList(source) {
@@ -131,8 +181,7 @@ async function engineList(source) {
     ...binaries.map(name => 'bin/' + name),
     'bin/steam_appid.txt',
     'bin/freeimage-license.txt',
-    'bin/licenses/licenses_main.html',
-    'bin/licenses/licenses_editor_extensions.html'
+    'bin/licenses/licenses_main.html'
   ];
   async function walk(folder) {
     const base = join(source, folder);
@@ -157,6 +206,12 @@ async function engineList(source) {
     }
   }
   await checkPath(join(source, 'bin', 'licenses'));
+  // A clean 2.9.23 install omits this notice; an in-place Steam upgrade may retain it.
+  if (await info(join(source, editorNotice))) files.push(editorNotice);
+  for (const name of files.filter(name => name.endsWith('.html') || name.endsWith('license.txt'))) {
+    const file = await info(join(source, name));
+    if (!file?.isFile() || !file.size) throw Error('引擎许可文件缺失或无效 ' + name + '。请在 Steam 中验证文件完整性。');
+  }
   await walk('assets');
   await walk('locale');
   for (const dir of ['locale/', 'assets/shaders/', 'assets/materials/', 'assets/effects/'])
@@ -173,16 +228,23 @@ async function batch(items, fn) {
   if (failure) throw failure.reason;
 }
 
-export async function installEngine(source, destination, temp) {
+export async function installEngine(source, destination, temp, prepareLocal) {
   if (inside(source, destination) || inside(destination, source)) throw Error('请选择独立的 Steam 引擎目录。');
   await checkPath(destination);
+  const { status, confirmUnchanged } = await verifyEngine(source);
+  console.log('正在核对播放资源，首次安装需要复制文件…');
   const files = await engineList(source);
+  if (prepareLocal) await prepareLocal();
   const existing = await info(destination);
   const tempName = () => join(temp, 'we-' + randomUUID().slice(0, 8));
   const stage = tempName();
   if (existing && !existing.isDirectory()) throw Error('目标路径已被文件占用。');
   if (existing) {
-    let identical = true;
+    await checkPath(join(destination, 'bin', 'licenses'));
+    // Do not reuse a stale DXIL binary or carry a notice from a different build.
+    let identical =
+      !(await info(join(destination, 'bin', 'dxil.dll'))) &&
+      (files.includes(editorNotice) || !(await info(join(destination, editorNotice))));
     await batch(files, async name => {
       const src = join(source, name),
         dst = join(destination, name);
@@ -193,7 +255,10 @@ export async function installEngine(source, destination, temp) {
       if (!t?.isFile() || !s?.isFile() || s.size !== t.size || (await hash(src)) !== (await hash(dst)))
         identical = false;
     });
-    if (identical) return { files: files.length, reused: true };
+    if (identical) {
+      await confirmUnchanged();
+      return { files: files.length, reused: true, status };
+    }
     if ((await readdir(destination)).length && !(await info(join(destination, 'wallpaper64.exe')))?.isFile())
       throw Error('目标目录包含未知文件。请使用新的空目录解压。');
   }
@@ -210,6 +275,7 @@ export async function installEngine(source, destination, temp) {
     if (!after || before.ino !== after.ino || before.ctimeMs !== after.ctimeMs)
       throw Error('Steam 正在更新，请稍后重试。');
   });
+  await confirmUnchanged();
   // No merge into a live installation. Keep the previous local runtime to recover on failure.
   const retired = tempName();
   if (existing) await rename(destination, retired);
@@ -219,7 +285,7 @@ export async function installEngine(source, destination, temp) {
     if (existing && !(await info(destination))) await rename(retired, destination);
     throw e;
   }
-  return { files: files.length, reused: false };
+  return { files: files.length, reused: false, status };
 }
 
 const mime = new Map([
@@ -362,19 +428,20 @@ async function main() {
   await checkPath(resources);
   await checkPath(join(root, 'assets'));
   await checkPath(join(root, 'index.template.html'));
-  const created = await prepareBrand(root, resources, session);
-  console.log(created ? '已从本机 ChatGPT 准备并校验图标与启动标志。' : '已校验并复用本机图标与启动标志。');
+  async function prepareLocal() {
+    const created = await prepareBrand(root, resources, session);
+    console.log(created ? '已从本机 ChatGPT 准备并校验图标与启动标志。' : '已校验并复用本机图标与启动标志。');
+  }
   const manual = process.env.WALLPAPER_ENGINE_DIR;
   const source = manual ? resolve(manual) : (await locateWallpaperEngine({ refresh: true }))?.root;
   if (!source || !(await info(join(source, 'wallpaper64.exe')))?.isFile()) {
+    await prepareLocal();
     console.log('没有找到本机 Wallpaper Engine。请先通过 Steam 安装。');
     process.exitCode = 12;
     return;
   }
-  console.log('正在核验原引擎程序和组件签名…');
-  const status = await verifyEngine(source);
-  console.log('正在核对播放资源，首次安装需要复制文件…');
-  const result = await installEngine(source, runtime, session);
+  console.log('正在核验 Wallpaper Engine 版本和组件签名…');
+  const result = await installEngine(source, runtime, session, prepareLocal);
   console.log(result.reused ? '已复用校验一致的本机引擎。' : '引擎已就绪，已校验 ' + result.files + ' 个文件。');
   if ((await info(marker)) || (await info(join(win, 'media-library')))) {
     console.log('已完成首次设置或已存在素材库，保留你的设置。');
@@ -382,7 +449,7 @@ async function main() {
   }
   let outcome = 'empty';
   try {
-    const path = await primaryPath(source, status);
+    const path = await primaryPath(source, result.status);
     const selected = await describePrimary(path);
     if (selected) {
       console.log('已识别主屏壁纸，正在导入。');

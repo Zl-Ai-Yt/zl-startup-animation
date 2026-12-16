@@ -193,17 +193,15 @@ $partial=$target+'.pending'
 if(Test-Path -LiteralPath $partial){throw '已存在未完成的压缩包。请检查输出目录。'}
 $zip=[IO.Compression.ZipFile]::Open($partial,[IO.Compression.ZipArchiveMode]::Create,[Text.Encoding]::UTF8)
 try {
-    [void]$zip.CreateEntry('Windows/runtime-temp/')
     foreach ($file in $files) {
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $root $file),$file,[IO.Compression.CompressionLevel]::Optimal)
     }
 } finally {$zip.Dispose()}
 $zip=[IO.Compression.ZipFile]::OpenRead($partial)
 try {
-    if ($zip.Entries.Count -ne $files.Count + 1) {throw '压缩包文件数量不符。'}
+    if ($zip.Entries.Count -ne $files.Count) {throw '压缩包文件数量不符。'}
     foreach($item in $zip.Entries){
         $name=$item.FullName
-        if($name -ceq 'Windows/runtime-temp/' -and !$item.Length){continue}
         if(!$hashes.ContainsKey($name) -or (Get-ZipDigest ($item.Open())) -ne $hashes[$name]) {throw "压缩包内容不符 $name"}
         $hashes.Remove($name)
     }

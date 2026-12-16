@@ -3,11 +3,16 @@
 </p>
 
 <h1 align="center">ZL-Prelude-Windows</h1>
-<p align="center"><strong>v1.0.0 · Startup animation and chat backgrounds for Windows</strong><br>By Zl-Ai-Yt · Personal, non-commercial use</p>
+<p align="center"><strong>v1.0.1 · Startup animation and chat backgrounds for Windows</strong><br>By Zl-Ai-Yt · Personal, non-commercial use</p>
 
 [简体中文](README.md) · **English**　|　[Get started](#get-started) · [Media and interactions](#media-and-interactions) · [Restore and update](#restore-and-update) · [Risks and disclaimer](#risks-and-disclaimer)
 
 Turn a picture, video or interactive scene into an opening sequence that draws the outlines, fills them with color and reveals the chat window. Keep the same media as a background or rotate through a collection on each fresh launch.
+
+> [!NOTE]
+> **v1.0.1 installer fix** · This release updates Wallpaper Engine setup only. The launcher, capture helper and animation are unchanged from v1.0.0, so you may still see v1.0.0 in the interface.
+>
+> Interactive scenes require your own licensed Steam installation of **Wallpaper Engine 2.9.23 or a compatible later version**. If setup detects an older version, update it in Steam, wait for the update to finish and run `安装.bat` again. Setup reads engine files and ChatGPT icons from your computer. Neither is bundled. Do not mix DLLs from different versions.
 
 > [!IMPORTANT]
 > This independent, unofficial tool is developed by Zl-Ai-Yt. It is unaffiliated with and has no endorsement from OpenAI, Valve (Steam) or the Wallpaper Engine team. Read [Risks and disclaimer](#risks-and-disclaimer) before use.
@@ -21,7 +26,7 @@ Turn a picture, video or interactive scene into an opening sequence that draws t
 | System | x64 Windows with Windows PowerShell and .NET Framework 4.x. Live scenes also require OS and graphics driver support for Windows Graphics Capture and Direct3D 11. |
 | Desktop app | A compatible, locally installed ChatGPT desktop app with a verifiable signature, the required resources and its bundled Node runtime. The web version alone will not work. |
 | Settings and preview | Microsoft Edge or Google Chrome. Settings use a separate local browser profile. No developer tools are required. |
-| Interactive scenes | Your own licensed Steam installation of Wallpaper Engine. You can skip engine setup for ordinary pictures and videos. |
+| Interactive scenes | A compatible version of Wallpaper Engine installed through Steam. If it is not installed and you only use images or video, press Enter when prompted for the engine folder. |
 | Storage | A short, writable, permanent local path with room for engine files, original media, covers and caches. |
 
 ### Script guide
@@ -39,7 +44,7 @@ The scripts and settings interface use Chinese labels. Keep the original file na
 
 ### 1. Download and extract
 
-1. On the project's GitHub page, open **Releases → v1.0.0 → Assets**. Download **`ZL-Prelude-Windows.zip`**. GitHub's automatic `Source code` archives are for developers.
+1. On the project's GitHub page, open **Releases → Latest release → Assets**. Download **`ZL-Prelude-Windows.zip`**. GitHub's automatic `Source code` archives are for developers.
 2. **Extract the entire ZIP** into a separate folder such as `D:\ZLPrelude`. Avoid running files inside the ZIP or extracting into either application's installation directory. Check that `安装.bat`, `extension` and `tools` are side by side.
 3. Save your work. Verify that ChatGPT opens normally through its original shortcut, then exit completely, including the tray icon. To import a wallpaper automatically, start Wallpaper Engine and apply the desired wallpaper to the primary display.
 
@@ -48,7 +53,8 @@ The scripts and settings interface use Chinese labels. Keep the original file na
 Double-click **`安装.bat`**. It leaves shortcuts alone.
 
 - **For everyone** — Setup checks the desktop app signature and resources. It reads the icon and opening mark locally to generate `assets/chatgpt.ico` and `index.html`. Setup stops if matching resources are unavailable. Do not download replacement files from unknown sources.
-- **With Wallpaper Engine** — Setup searches Steam libraries, verifies the required components and copies them into `Windows/wallpaper-engine/`. If prompted, enter the directory containing `wallpaper64.exe`. You can also drag that directory onto `安装.bat`. The first copy can take time.
+- **With Wallpaper Engine** — Setup searches Steam libraries, verifies the required components and copies them into `Windows/wallpaper-engine/`. The first copy can take time.
+- **Multiple Steam libraries, missing engine, or an old version reported after updating?** Right-click Wallpaper Engine in your Steam Library and select **Manage → Browse local files**. Wait for Steam to finish updating, then drag the installation folder containing `wallpaper64.exe` onto `安装.bat`. Do not select the copy in this project’s `Windows/wallpaper-engine/` folder.
 - **For images and videos only** — Check that setup prepared the icon and startup mark. If prompted for the engine directory, press Enter to skip it. After the “未安装引擎” message, continue to step 3.
 - **First wallpaper** — Once the engine is ready, setup tries to import only the active wallpaper on the primary display as a fixed item. It does this only if the first selection has not been attempted and no media library exists. An ambiguous selection, missing file or unsupported type leaves it empty. Setup will not pick another display or an arbitrary Workshop item. Existing libraries are preserved.
 

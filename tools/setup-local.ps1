@@ -31,7 +31,7 @@ try {
     $session = Join-Path $temp ('i-'+[guid]::NewGuid().ToString('N').Substring(0,10))
     [void][IO.Directory]::CreateDirectory($session)
     $report=Join-Path $session 'check.json'
-    Write-Host 'ZL-Prelude-Windows v1.0.0  |  Zl-Ai-Yt  |  非官方工具，仅限个人非商业使用。'
+    Write-Host 'ZL-Prelude-Windows v1.0.1  |  Zl-Ai-Yt  |  非官方工具，仅限个人非商业使用。'
     Write-Host '安装会从本机 ChatGPT 读取图标和启动标志，从本机 Wallpaper Engine 复制播放组件。'
     Write-Host '首次设置仅尝试导入当前主屏壁纸。此步骤不会更改快捷方式。'
     $hostFile=Join-Path $root 'extension\startup-host.exe'
