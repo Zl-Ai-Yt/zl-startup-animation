@@ -1,6 +1,6 @@
 # 第三方组件与许可声明
 
-**简体中文** · [English](THIRD_PARTY_NOTICES.en.md)　|　[ZL-Prelude-Windows v1.0.0](README.md)
+**简体中文** · [English](THIRD_PARTY_NOTICES.en.md)　|　[ZL-Prelude-Windows](README.md)
 
 本项目的[个人使用许可](LICENSE)只适用于权利人有权许可的自研部分。第三方组件由各自权利人授权。下列声明随源码和 Windows 发行包提供。第三方许可证赋予的权利不受本项目自研部分的限制。
 

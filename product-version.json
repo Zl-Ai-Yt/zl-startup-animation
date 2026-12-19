@@ -1,0 +1,11 @@
+{
+  "product": "ZL-Prelude-Windows",
+  "version": "1.1.0",
+  "build": "release",
+  "channel": "stable",
+  "repository": "Zl-Ai-Yt/zl-startup-animation",
+  "trust": {
+    "release": "-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAwjs7pp0sxpggJr7eqBNY\nR48WcCshpq+cGoVYbpLmGvBlFyVJc9zLvptvLVO8gTy+3sJvpbHoLdYZlpJkifPZ\npCqhGa+zWB1D/Qdp8PQ3w+Z8qJla0hgOqnCU43Tc7ZF5VfwX5w/8zp8Uw/zamkuG\nnsJWp7q2ucVRjvEtBhEZzF/DAND3rjtTcjXgNz2Z6OzUDFI4kCU7+iii1mmBj6hj\nDze2mXS0KWmKfYIJu0H95eoVrB2aR9PXPdCqlZM0b/OJeSAyBPs0dhJW/NxlKjlb\nCHSQKpiLX1jTg5inKdhpWZm0CFF8PmScAsZNa55DoIsb2TLJuFALy/3LqOgBK156\nuhiPIECx03rDs1EQXZTpZsbe4nqk1pXJ0LLSzNGSUPj5RPnFfr7anvsXkTi8LLXs\nWY0LnAV5F2ab8u71i+SCrFcMzjUezPq9K1+SccIEcn1V38h+TeQOC8Wkq8XOK9QT\n25Gw6FK7E+KQJKaK2uDX9Z85zkel0D8sWNgscqkhbdM1AgMBAAE=\n-----END PUBLIC KEY-----\n",
+    "emergency": "-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAwnCqCW9v9cFBJ5BwLN1A\nzr3Kid/M3d/qejM/m2HYjH+3zyxBZotzYH6XwllS0vsCz3WXmwoLTloW27CQlz+P\nt6iqVd+mXRXDDCE0Zni3uL6J2qjFNsetD3KBiRYBRJXi/AL7p4QKdbS4AiGSueXv\nDWXHVHf+YMf+fqgUpO+CQpkNyORzdLaec+qvqHO1f2no/VZRyOGsbGEYtFJT4Yxn\niXFYBVyJTXibypL+cAYPnPT0AZv/Juhu4KcKzDaHV5vFyWoI5gI2hMl0xJBPyP4N\nflWRrtSqnJIjN2CRD7AeSI9j4oYa0P45Sk81FOOAWlXRNlJ4H2oGeR7iN6PH5akg\nhCjyCjej1a7BLZwnlDb/wPzde4v8yy/XIUKzj6qQNrwdQXlaZ32N7/I1x14xJWFP\n7AjM/seyqjU3TqmnDYeFsYWeLWaXY5oiRtf+VSQiSvC6pqpa8QYgfnbnyeNA7yf7\nY6pOrc6P3yXL8vdk+4jg27fRAM3Cbw0MevRSjEovQsEZAgMBAAE=\n-----END PUBLIC KEY-----\n"
+  }
+}
