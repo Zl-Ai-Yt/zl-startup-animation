@@ -122,6 +122,61 @@ function Test-AnimationSamePath([string]$Left, [string]$Right) {
     try { return [IO.Path]::GetFullPath($Left).Equals([IO.Path]::GetFullPath($Right), [StringComparison]::OrdinalIgnoreCase) } catch { return $false }
 }
 
+function Get-AnimationVerifiedTarget {
+    param([Parameter(Mandatory=$true)][string]$PackageRoot, [switch]$VerifyLegacy)
+    $Launcher=Assert-AnimationSafePath -Path (Join-Path $PackageRoot 'extension\startup-host.exe') -AllowedRoots @($PackageRoot)
+    $Runtime=Join-Path $PackageRoot 'Windows\runtime-temp'
+    New-AnimationDirectory $Runtime @($PackageRoot)
+    $Cache=Assert-AnimationSafePath -Path (Join-Path $Runtime 'install-discovery.json') -AllowedRoots @($PackageRoot) -AllowMissing
+    # A failed probe must never consume a previous successful discovery report.
+    $Report=Join-Path $Runtime ('discovery-'+[guid]::NewGuid().ToString('N')+'.tmp')
+    $Options=if($VerifyLegacy){'--installed-entry --check-only'}else{'--check-only'}
+    try {
+        $Check=Start-Process -FilePath $Launcher -WorkingDirectory $PackageRoot -ArgumentList ($Options+' --report "'+$Report+'"') -Wait -PassThru -WindowStyle Hidden
+        Assert-AnimationSafePath -Path $Report -AllowedRoots @($Runtime) | Out-Null
+        $Info=Get-Content -LiteralPath $Report -Raw -Encoding UTF8 | ConvertFrom-Json
+        if($Check.ExitCode -ne 0 -or $Info.exitCode -ne 0){
+            if($Info.error){throw ([string]$Info.error)}
+            throw '无法验证 ChatGPT 的安装与签名。'
+        }
+        if($Info.schema -ne 1 -or $Info.product -cne 'ZL-Prelude-Windows' -or $Info.launcher -cne 'native' -or
+           $Info.packageRoot -ine $PackageRoot -or $null -eq $Info.targetVerifiedMs -or
+           ($null -eq $Info.signatureVerifiedMs -and $null -eq $Info.signatureCachedMs) -or
+           $Info.target.mode -cne 'installed' -or $Info.target.appId -cne 'OpenAI.Codex_2p2nqsd0c76g0!App' -or
+           !$Info.target.executable -or ($VerifyLegacy -and ($Info.legacyTargetVerified -ne $true -or $null -eq $Info.signatureVerifiedMs))){
+            throw '未能验证 ChatGPT 主入口 App 或旧安装记录，已停止。'
+        }
+        if(Test-Path -LiteralPath $Cache){[IO.File]::Replace($Report,$Cache,[NullString]::Value)}
+        else{[IO.File]::Move($Report,$Cache)}
+        return [pscustomobject]@{mode='installed';appId=$Info.target.appId;executable=$Info.target.executable}
+    } finally {
+        if(Test-Path -LiteralPath $Report){Move-AnimationOwnedTemp $Report @($Runtime) $PackageRoot $null}
+    }
+}
+
+function Resolve-AnimationInstalledTarget($Existing, $Target, $PackageRoot, $StatePath, $ExpectedHash, [switch]$CheckOnly) {
+    if ($Existing.target.mode -cne 'installed' -or $Target.mode -cne 'installed' -or $Target.appId -cne 'OpenAI.Codex_2p2nqsd0c76g0!App') {
+        throw 'ChatGPT 主入口不匹配，已停止。'
+    }
+    # A normal Store update may change the executable path without changing the main ID.
+    if ($Existing.target.appId -ceq $Target.appId) { return $false }
+    if ($Existing.target.appId -cne 'OpenAI.Codex_2p2nqsd0c76g0!Skydive' -or $Existing.target.executable -ine $Target.executable) {
+        throw '已安装的目标与当前 ChatGPT 不匹配，未更改安装记录。'
+    }
+    # The native host re-reads the state and re-verifies the registered package,
+    # both manifest entries, exact path and signature. Never trust caller data alone.
+    $Verified=Get-AnimationVerifiedTarget -PackageRoot $PackageRoot -VerifyLegacy
+    if ($Verified.executable -ine $Existing.target.executable -or (Get-AnimationHash $StatePath) -ne $ExpectedHash) {
+        throw '验证期间安装信息发生变化，未覆盖。'
+    }
+    if ($CheckOnly) { return $true }
+    $Existing.target.appId=$Verified.appId
+    $Encoding=New-Object Text.UTF8Encoding($true)
+    $Bytes=$Encoding.GetPreamble()+$Encoding.GetBytes(($Existing | ConvertTo-Json -Depth 32))
+    Write-AnimationAtomicFile -Path $StatePath -Bytes $Bytes -AllowedRoots @($PackageRoot) -PackageRoot $PackageRoot -ExpectedHash $ExpectedHash
+    return $false
+}
+
 function Test-AnimationShortcutTarget($Shortcut, [string]$Path, $Target, $PropertyReader) {
     if (Test-AnimationSamePath $Shortcut.TargetPath $Target.executable) {
         # A direct executable may launch a separate profile through its arguments.
@@ -164,7 +219,7 @@ function Get-AnimationShortcutPlan {
         Assert-AnimationSafePath -Path $Locations[$Key] -AllowMissing | Out-Null
     }
     # Windows-only build: the registered (packaged) ChatGPT desktop app, started by the native launcher.
-    if ($Target.mode -ne 'installed') { throw '仅支持已安装的 Windows 版 ChatGPT 桌面应用。' }
+    if ($Target.mode -cne 'installed' -or $Target.appId -cne 'OpenAI.Codex_2p2nqsd0c76g0!App') { throw '仅支持已验证的 ChatGPT 主入口 App。' }
     $RequiredLaunchFiles = @('extension\startup-host.exe')
     foreach ($Relative in $RequiredLaunchFiles) { Assert-AnimationSafePath -Path (Join-Path $PackageRoot $Relative) -AllowedRoots @($PackageRoot) | Out-Null }
     $Shell = & $ShellFactory
@@ -316,9 +371,13 @@ function Invoke-AnimationShortcutInstallCore {
     Assert-AnimationSafePath -Path $InstallRoot -AllowedRoots @($PackageRoot) -AllowMissing | Out-Null
     foreach ($Path in @($StatePath,$JournalPath)) { Assert-AnimationSafePath -Path $Path -AllowedRoots @($PackageRoot) -AllowMissing | Out-Null }
     if ($CheckOnly -and (Test-Path -LiteralPath $StatePath)) {
+        $StateHash=Get-AnimationHash $StatePath
         $Existing=Get-Content -LiteralPath $StatePath -Raw -Encoding UTF8 | ConvertFrom-Json
         Assert-AnimationState -State $Existing -PackageRoot $PackageRoot -Locations $Locations
-        if($Existing.active){return [pscustomobject]@{checkOnly=$true;installed=$true;alreadyInstalled=$true;state=$Existing}}
+        if($Existing.active){
+            $PendingMigration=Resolve-AnimationInstalledTarget $Existing $Target $PackageRoot $StatePath $StateHash -CheckOnly
+            return [pscustomobject]@{checkOnly=$true;installed=$true;alreadyInstalled=$true;state=$Existing;migrationPending=$PendingMigration}
+        }
     }
     if($CheckOnly){$Plan=Get-AnimationShortcutPlan -PackageRoot $PackageRoot -Target $Target -Locations $Locations -ShellFactory $ShellFactory -PropertyReader $PropertyReader;return [pscustomobject]@{checkOnly=$true;installed=$false;plan=$Plan;pendingRecovery=(Test-Path -LiteralPath $JournalPath)}}
     $TrashRoot=Get-AnimationTrashRoot $PackageRoot
@@ -335,14 +394,11 @@ function Invoke-AnimationShortcutInstallCore {
         else{Move-AnimationResidual (Join-Path $InstallRoot 'staged') $Trash $PackageRoot}
     }
     if (Test-Path -LiteralPath $StatePath) {
+        $StateHash=Get-AnimationHash $StatePath
         $Existing=Get-Content -LiteralPath $StatePath -Raw -Encoding UTF8 | ConvertFrom-Json
         Assert-AnimationState -State $Existing -PackageRoot $PackageRoot -Locations $Locations
         if ($Existing.active) {
-            if (($Existing.target | ConvertTo-Json -Depth 8 -Compress) -ne ($Target | ConvertTo-Json -Depth 8 -Compress)) {
-                # Registered package versions may change while the stable app ID stays the same.
-                $SameTarget = $Existing.target.mode -eq 'installed' -and $Target.mode -eq 'installed' -and $Existing.target.appId -eq $Target.appId
-                if (-not $SameTarget) { throw '已为另一目标安装动画，请先运行删除动画.bat，再重新安装。' }
-            }
+            $null=Resolve-AnimationInstalledTarget $Existing $Target $PackageRoot $StatePath $StateHash
             $Conflicts=@($Existing.entries | Where-Object { -not (Test-Path -LiteralPath $_.path) -or ((Get-AnimationHash $_.path) -ne $_.installedHash -and -not (Test-AnimationOwnShortcut $_.path $PackageRoot)) } | ForEach-Object { $_.path })
             return [pscustomobject]@{installed=$true;alreadyInstalled=$true;state=$Existing;conflicts=$Conflicts;warnings=@($Existing.warnings)}
         }
@@ -669,4 +725,4 @@ function Invoke-AnimationShortcutUninstall {
     }
 }
 
-Export-ModuleMember -Function Assert-AnimationSafePath,Get-AnimationLocations,Get-AnimationShortcutPlan,Invoke-AnimationShortcutInstall,Invoke-AnimationShortcutUninstall
+Export-ModuleMember -Function Assert-AnimationSafePath,Get-AnimationLocations,Get-AnimationVerifiedTarget,Get-AnimationShortcutPlan,Invoke-AnimationShortcutInstall,Invoke-AnimationShortcutUninstall

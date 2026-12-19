@@ -20,17 +20,24 @@ using Microsoft.Win32.SafeHandles;
 
 namespace ZLPreludeWindows {
     sealed partial class HostContext {
-        string ReadInstallation(out string appId) {
-            appId = null;
-            string path = SafePath(Path.Combine(options.Root, "Windows", "installation", "state.json"), false);
-            if (!File.Exists(path)) throw new InvalidOperationException("动画尚未安装，请先双击“启动动画.bat”。");
-            Dictionary<string, object> state;
-            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) {
-                if (stream.Length > 1048576) throw new InvalidOperationException("The animation installation record is too large.");
-                using (var reader = new StreamReader(stream, Encoding.UTF8, true)) {
-                    try { state = Json.Parse(reader.ReadToEnd()) as Dictionary<string, object>; } catch (FormatException) { state = null; }
-                }
+        const string OfficialFamily = "OpenAI.Codex_2p2nqsd0c76g0";
+        const string MissingMain = "未找到可验证的 ChatGPT 主入口（Manifest Application Id=\"App\"），已停止启动。";
+
+        static Dictionary<string, object> ReadRecord(string path) {
+            using (var stream = new FileStream(SafePath(path, true), FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                Native.FileInformation info;
+                if (!Native.GetFileInformationByHandle(stream.SafeFileHandle, out info) || info.Links != 1 || stream.Length > 1048576)
+                    throw new InvalidOperationException("安装记录大小或文件链接异常，已停止。");
+                using (var reader = new StreamReader(stream, new UTF8Encoding(false, true), true))
+                    return Json.Parse(reader.ReadToEnd()) as Dictionary<string, object>;
             }
+        }
+
+        string InstallationPath { get { return Path.Combine(options.Root, "Windows", "installation", "state.json"); } }
+
+        Dictionary<string, object> ReadInstallation(out string appId) {
+            if (!File.Exists(SafePath(InstallationPath, false))) throw new InvalidOperationException("动画尚未安装，请先双击“启动动画.bat”。");
+            var state = ReadRecord(InstallationPath);
             if (state == null || !state.ContainsKey("version") || !(state["version"] is int) || (int)state["version"] != 1 ||
                 !state.ContainsKey("active") || !(state["active"] is bool) || !(bool)state["active"] ||
                 !string.Equals(GetString(state, "packageRoot"), options.Root, StringComparison.OrdinalIgnoreCase))
@@ -43,12 +50,33 @@ namespace ZLPreludeWindows {
             if (mode != "installed") throw new InvalidOperationException("此版本只支持已安装的 Windows 版 ChatGPT。请先运行“删除动画.bat”，再运行“启动动画.bat”重新安装。");
             appId = GetString(record, "appId");
             if (string.IsNullOrWhiteSpace(appId)) throw new InvalidOperationException("The installed animation has no application ID.");
-            return mode;
+            return state;
+        }
+
+        // Both entries can point to the same signed file. Only the exact main ID
+        // is launchable. The sibling is evidence for migration, never a candidate.
+        static string MainExecutable(XmlDocument document, string expected, out bool sharedLegacy) {
+            const string apps = "/*[local-name()='Package']/*[local-name()='Applications']/*[local-name()='Application']";
+            var main = document.SelectNodes(apps + "[@Id='App']");
+            if (main.Count != 1) throw new InvalidOperationException(MissingMain);
+            var entry = (XmlElement)main[0];
+            string relative = entry.GetAttribute("Executable").Replace('/', '\\');
+            if (Path.IsPathRooted(relative) || relative.IndexOf(':') >= 0 ||
+                !string.Equals(Path.GetFileName(relative), expected, StringComparison.OrdinalIgnoreCase) ||
+                Array.IndexOf(relative.Split('\\'), "..") >= 0 ||
+                entry.SelectSingleNode("@*[local-name()='Parameters' and contains(.,'--open-skydive')]") != null)
+                throw new InvalidOperationException(MissingMain);
+            var legacy = document.SelectNodes(apps + "[@Id='Skydive']");
+            sharedLegacy = legacy.Count == 1 && string.Equals(((XmlElement)legacy[0]).GetAttribute("Executable").Replace('/', '\\'),
+                relative, StringComparison.OrdinalIgnoreCase);
+            return relative;
         }
 
         // Package identity, executable, product name, signer and Node path come from app-profile.json.
-        Target Discover(string runtime, bool requireNode = true) {
-            var targets = new List<Target>();
+        Target Discover(string runtime, bool requireNode = true, bool freshSignature = false) {
+            Target selected = null;
+            XmlDocument selectedManifest = null;
+            string selectedRoot = null;
             foreach (string package in Native.Packages(profile.PackageFamily)) {
                 string root = SafePath(Native.PackagePath(package), true);
                 string manifest = SafePath(Path.Combine(root, "AppxManifest.xml"), true);
@@ -56,25 +84,30 @@ namespace ZLPreludeWindows {
                 document.Load(manifest);
                 XmlNode identity = document.SelectSingleNode("/*[local-name()='Package']/*[local-name()='Identity']");
                 if (identity == null || identity.Attributes["Name"] == null || identity.Attributes["Name"].Value != profile.PackageName) continue;
-                foreach (XmlNode application in document.SelectNodes("/*[local-name()='Package']/*[local-name()='Applications']/*[local-name()='Application']")) {
-                    if (application.Attributes["Executable"] == null || application.Attributes["Id"] == null) continue;
-                    string relative = application.Attributes["Executable"].Value;
-                    if (!string.Equals(Path.GetFileName(relative), profile.Executable, StringComparison.OrdinalIgnoreCase) || Path.IsPathRooted(relative)) continue;
-                    string executable = SafePath(Path.Combine(root, relative), true);
-                    if (!executable.StartsWith(root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("The registered executable is outside its package.");
-                    targets.Add(new Target { Executable = executable, AppId = profile.PackageFamily + "!" + application.Attributes["Id"].Value, Package = package, Version = identity.Attributes["Version"].Value });
-                }
+                if (document.SelectSingleNode("/*[local-name()='Package']/*[local-name()='Applications']") == null) continue;
+                string version = identity.Attributes["Version"].Value;
+                if (selected != null && new Version(version).CompareTo(new Version(selected.Version)) <= 0) continue;
+                selected = new Target { AppId = profile.PackageFamily + "!App", Package = package, Version = version };
+                selectedRoot = root;
+                selectedManifest = document;
             }
-            if (targets.Count == 0) throw new InvalidOperationException("No registered " + profile.DisplayName + " application was found.");
-            targets.Sort((left, right) => new Version(right.Version).CompareTo(new Version(left.Version)));
-            Target selected = targets[0];
+            if (selected == null) throw new InvalidOperationException(MissingMain);
+            string relative = MainExecutable(selectedManifest, profile.Executable, out selected.SharedLegacy);
+            selected.Executable = SafePath(Path.Combine(selectedRoot, relative), true);
+            if (!selected.Executable.StartsWith(selectedRoot.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The registered executable is outside its package.");
             Mark("packageDiscoveredMs");
             if (FileVersionInfo.GetVersionInfo(selected.Executable).ProductName != profile.ProductName) throw new InvalidOperationException("The selected application is not " + profile.DisplayName + ".");
             // The handle keeps the verified file from being replaced until the app is activated.
             selected.IdentityHandle = new FileStream(selected.Executable, FileMode.Open, FileAccess.Read, FileShare.Read);
             try {
-                if (SignatureCached(runtime, selected)) Mark("signatureCachedMs");
-                else { Native.VerifySignature(selected.Executable, profile.Signer); Mark("signatureVerifiedMs"); CacheSignature(runtime, selected); }
+                if (!freshSignature && SignatureCached(runtime, selected)) Mark("signatureCachedMs");
+                else {
+                    Native.VerifySignature(selected.Executable, profile.Signer);
+                    selected.FreshSignature = true;
+                    Mark("signatureVerifiedMs");
+                    CacheSignature(runtime, selected);
+                }
                 var node = SafePath(Path.Combine(Path.GetDirectoryName(selected.Executable), profile.NodeRelativePath), requireNode);
                 if (File.Exists(node)) selected.Node = node;
                 else if (requireNode) throw new FileNotFoundException("The installed ChatGPT does not have the required bundled Node.");
@@ -82,6 +115,81 @@ namespace ZLPreludeWindows {
                 Mark("runningCheckedMs");
                 return selected;
             } catch { selected.IdentityHandle.Dispose(); throw; }
+        }
+
+        // Only a fresh discovery of the same registered, signed binary can authorize
+        // this one historical alias. An old discovery report is never an authority.
+        static bool MatchesLegacy(Dictionary<string, object> record, Target verified) {
+            return verified.FreshSignature && verified.SharedLegacy && verified.AppId == OfficialFamily + "!App" &&
+                GetString(record, "mode") == "installed" && GetString(record, "appId") == OfficialFamily + "!Skydive" &&
+                string.Equals(GetString(record, "executable"), verified.Executable, StringComparison.OrdinalIgnoreCase) &&
+                (!record.ContainsKey("package") || GetString(record, "package") == verified.Package) &&
+                (!record.ContainsKey("version") || GetString(record, "version") == verified.Version);
+        }
+
+        void VerifyLegacyInstallation(Dictionary<string, object> state, bool updating) {
+            var record = (Dictionary<string, object>)state["target"];
+            Guid id;
+            if (profile.PackageName != "OpenAI.Codex" || profile.Signer != "OpenAI" || profile.Executable != "ChatGPT.exe" ||
+                !MatchesLegacy(record, target) || !Guid.TryParseExact(GetString(state, "id"), "N", out id))
+                throw new InvalidOperationException("安装记录与已验证的 ChatGPT 主入口不匹配，已停止，未迁移记录。");
+            // Installer preflight is read-only. Its caller owns the installation
+            // lock and checks the snapshot hash before committing the same change.
+            lock (gate) timings["legacyTargetVerified"] = true;
+            if (options.Check || updating) return;
+            string sid;
+            using (var user = System.Security.Principal.WindowsIdentity.GetCurrent()) sid = user.User.Value;
+            using (var mutex = new Mutex(false, @"Global\ZL-Prelude-Windows-Lifecycle-v1-" + sid)) {
+                bool held;
+                try { held = mutex.WaitOne(0); } catch (AbandonedMutexException) { held = true; }
+                if (!held) throw new InvalidOperationException("安装或更新正在进行，稍后再试。");
+                try {
+                    string pending = SafePath(Path.Combine(Path.GetDirectoryName(InstallationPath), "pending.json"), false);
+                    if (File.Exists(pending) || Directory.Exists(pending) || Json.Write(ReadRecord(InstallationPath)) != Json.Write(state))
+                        throw new InvalidOperationException("安装事务未完成或记录已变化，未覆盖。");
+                    // Refresh the advisory discovery report first. If interrupted,
+                    // the still-legacy state will be reverified on the next launch.
+                    RefreshDiscoveryReport();
+                    record["appId"] = target.AppId;
+                    ReplaceRecord(InstallationPath, state);
+                    Mark("installedTargetMigratedMs");
+                } finally { mutex.ReleaseMutex(); }
+            }
+        }
+
+        void RefreshDiscoveryReport() {
+            string path = SafePath(Path.Combine(runtimeDirectory, "install-discovery.json"), false);
+            if (!File.Exists(path)) return;
+            // A malformed optional report must not strand a valid installation.
+            try {
+                var report = ReadRecord(path);
+                object raw;
+                if (report == null || !report.TryGetValue("target", out raw) || !(raw is Dictionary<string, object>) ||
+                    GetString(report, "product") != "ZL-Prelude-Windows" ||
+                    !string.Equals(GetString(report, "packageRoot"), options.Root, StringComparison.OrdinalIgnoreCase) ||
+                    !MatchesLegacy((Dictionary<string, object>)raw, target)) return;
+            } catch (FormatException) { return; }
+              catch (InvalidOperationException) { return; }
+              catch (DecoderFallbackException) { return; }
+            // Keep historical timings out of the new discovery snapshot.
+            var fresh = new Dictionary<string, object>();
+            lock (gate) foreach (string key in new[] { "schema", "product", "productVersion", "launcher", "packageRoot",
+                "packageDiscoveredMs", "signatureVerifiedMs", "targetVerifiedMs" }) fresh[key] = timings[key];
+            fresh["target"] = target.Record();
+            fresh["exitCode"] = 0;
+            ReplaceRecord(path, fresh);
+        }
+
+        static void ReplaceRecord(string path, Dictionary<string, object> data) {
+            string tmp = SafePath(path + "." + Guid.NewGuid().ToString("N") + ".tmp", false);
+            // Keep the BOM for Windows PowerShell 5.1 and preserve all non-target fields.
+            using (var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream, new UTF8Encoding(true))) {
+                writer.Write(Json.Write(data));
+                writer.Flush();
+                stream.Flush(true);
+            }
+            File.Replace(tmp, SafePath(path, true), null);
         }
 
         // A successful Authenticode check is reused only for the very same immutable file:

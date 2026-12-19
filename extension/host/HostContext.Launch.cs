@@ -49,19 +49,21 @@ namespace ZLPreludeWindows {
                 if (options.Editor != null) { RunEditor(runtime); return; }
                 if (!options.Check && !options.Plain && !updating) AcquireStartupLock();
                 string installedAppId = null;
+                Dictionary<string, object> installation = null;
                 if (options.InstalledEntry) {
-                    ReadInstallation(out installedAppId);
+                    installation = ReadInstallation(out installedAppId);
                     Mark("installationVerifiedMs");
                 }
+                bool legacy = installedAppId == OfficialFamily + "!Skydive";
 #if ZL_VERIFIED_UPDATE_GATE
                 // The native-only path does not depend on the bundled runtime.
-                target = Discover(runtime, false);
+                target = Discover(runtime, false, legacy);
 #else
-                target = Discover(runtime);
+                target = Discover(runtime, true, legacy);
 #endif
                 Mark("targetVerifiedMs");
-                if (installedAppId != null && !string.Equals(installedAppId, target.AppId, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("The installed animation target no longer matches the registered ChatGPT. Run the animation installer again.");
+                if (installation != null && installedAppId != target.AppId)
+                    VerifyLegacyInstallation(installation, updating);
                 if (options.Plain || updating || target.Node == null) {
                     PlainLaunch(options.Plain ? "plain-requested" : updating ? "update-in-progress" : "node-unavailable");
                     return;

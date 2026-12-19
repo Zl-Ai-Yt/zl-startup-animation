@@ -1,4 +1,6 @@
 * text=auto
+/.gitattributes text eol=lf
+/.gitignore text eol=lf
 *.mjs text eol=lf
 *.js text eol=lf
 *.ps1 text eol=crlf
@@ -54,3 +56,16 @@
 /tools/library-settings.html text eol=lf
 /tools/scene-preview.html text eol=lf
 /tools/shortcut-icons.psm1 text eol=lf
+
+# These tracked v1.1.0 blobs already contain CRLF. Keep their original bytes on add and checkout.
+/extension/host/Model.cs -text
+/extension/host/build.cmd -text
+/extension/native-wallpaper/build.cmd -text
+/extension/update/notice.ps1 -text
+/tools/pack.ps1 -text
+/tools/setup-local.ps1 -text
+/tools/shortcut-installation.psm1 -text
+/tools/update-interlock.psm1 -text
+/删除动画.bat -text
+/启动动画.bat -text
+/安装.bat -text

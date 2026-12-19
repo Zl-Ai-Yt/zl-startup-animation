@@ -6,6 +6,7 @@ function createWorkshop(services) {
   // The settings program lists the folder Steam downloads subscriptions to; a chosen item goes
   // through the same import as a file picked by hand (its project.json travels with it).
   let workshopItems = [],
+    sceneIssue = '',
     workshopFixed = false,
     workshopLoad = 0;
   const workshopPicked = new Set();
@@ -21,6 +22,7 @@ function createWorkshop(services) {
   // open rotation group otherwise.
   function workshopBlocked(item) {
     if (item.kind === 'unsupported') return item.reason || '暂不支持这种壁纸。';
+    if (item.kind === 'scene' && sceneIssue) return '场景组件未就绪，暂不能导入此场景。';
     if (item.bytes > MAX_MEDIA_BYTES) return '超过单个素材 1 GiB 的上限。';
     const type = workshopFixed ? null : services.model.draft.rotationType;
     if (type && type !== item.kind) return type === 'scene' ? '当前分组只添加 PKG 场景。' : '当前分组只添加视频。';
@@ -128,6 +130,7 @@ function createWorkshop(services) {
       message = document.createElement('p');
     message.className = 'hint workshop-empty';
     message.textContent = '正在读取本机创意工坊…';
+    $('workshop-hint').textContent = '';
     $('workshop-grid').replaceChildren(message);
     workshopItems = [];
     workshopCount();
@@ -141,14 +144,17 @@ function createWorkshop(services) {
         return;
       }
       workshopItems = value.items;
-      for (const id of [...workshopPicked]) if (!workshopItems.some(item => item.id === id)) workshopPicked.delete(id);
+      sceneIssue = value.sceneIssue || '';
+      for (const id of workshopPicked)
+        if (!workshopItems.some(item => item.id === id && !workshopBlocked(item))) workshopPicked.delete(id);
       const usable = workshopItems.filter(item => item.kind !== 'unsupported').length;
       $('workshop-hint').textContent =
         '本机共 ' +
         workshopItems.length +
         ' 个已订阅的壁纸，其中 ' +
         usable +
-        ' 个是场景包或视频。只读取，不会改动创意工坊里的文件。';
+        ' 个是场景包或视频。只读取，不会改动创意工坊里的文件。' +
+        sceneIssue;
       renderWorkshop();
     } catch (error) {
       if (load === workshopLoad) message.textContent = '读取创意工坊失败：' + error.message;
@@ -160,7 +166,6 @@ function createWorkshop(services) {
     workshopFixed = fixed;
     workshopPicked.clear();
     $('workshop-search').value = '';
-    $('workshop-hint').textContent = '';
     $('workshop').showModal();
     loadWorkshop(false);
   }

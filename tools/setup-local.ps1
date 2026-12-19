@@ -462,12 +462,16 @@ try {
     if ($installState.App) { New-InstallDirectory $session $false }
     else { [void][IO.Directory]::CreateDirectory($session) }
     $report=Join-Path $session 'check.json'
-    Write-Host 'ZL-Prelude-Windows v1.1.0  |  Zl-Ai-Yt  |  非官方工具，仅限个人非商业使用。'
+    Write-Host 'ZL-Prelude-Windows v1.1.1  |  Zl-Ai-Yt  |  非官方工具，仅限个人非商业使用。'
     Write-Host '安装会从本机 ChatGPT 读取图标和启动标志。仅互动场景需要复制本机 Wallpaper Engine 播放组件。'
     Write-Host '首次设置仅尝试导入当前主屏壁纸。此步骤不会更改快捷方式。'
     $hostFile=Join-Path $root 'extension\startup-host.exe'
     $probe=Start-Process -FilePath $hostFile -WorkingDirectory $root -ArgumentList ('--check-only --report "'+$report+'"') -WindowStyle Hidden -Wait -PassThru
     if ($probe.ExitCode -ne 0 -or !(Test-Path -LiteralPath $report -PathType Leaf)) {
+        if (Test-Path -LiteralPath $report -PathType Leaf) {
+            $diagnostic=Get-Content -LiteralPath $report -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($diagnostic.error -like '*ChatGPT 主入口*') { throw ([string]$diagnostic.error) }
+        }
         throw '启动器检查失败。请确认已安装 Windows 版 ChatGPT，并将完整压缩包解压到较短的本地路径。'
     }
     $node=(Get-Content -LiteralPath $report -Encoding UTF8 -Raw | ConvertFrom-Json).target.nodePath
@@ -499,7 +503,8 @@ try {
             Write-Host '安装完成，图片和视频可用。已跳过 Wallpaper Engine。'
             Write-Host "如需互动场景，可稍后通过 Steam 安装 Wallpaper Engine，再运行 $root\安装.bat 补齐组件。"
         }
-        Write-Host "准备完成。请打开 $root 运行「预览动画.bat」。需要接入快捷方式时再运行「启动动画.bat」。"
+        Write-Host "准备完成。请在安装目录运行「$root\修改图片配置.bat」导入素材，不要使用解压目录中的同名脚本。" -ForegroundColor Green
+        Write-Host "在同一目录运行「预览动画.bat」查看效果。需要接入快捷方式时再运行「启动动画.bat」。"
     }
     exit $result
 } catch {

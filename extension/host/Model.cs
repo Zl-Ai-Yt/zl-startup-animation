@@ -21,6 +21,7 @@ using Microsoft.Win32.SafeHandles;
 namespace ZLPreludeWindows {
     sealed class Target {
         public string Executable, Node, AppId, Package, Version, NodeVersion;
+        internal bool SharedLegacy, FreshSignature;
         public object[] Running;
         public FileStream IdentityHandle;
         internal Dictionary<string, object> Record() {

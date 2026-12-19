@@ -33,6 +33,35 @@ import { locateWallpaperEngine } from './wallpaper-engine.mjs';
 import { adaptInteractions, hasNativePointerInteractions, pointerProperties } from './scene-interactions.mjs';
 import { nativePointer } from './native-pointer.mjs';
 const codeRoot = fileURLToPath(new URL('../', import.meta.url));
+// Setup can stage a library outside the app. Always check the same binaries
+// that playback will use, independently of Steam's Workshop location.
+const copied = join(codeRoot, 'Windows', 'wallpaper-engine', 'wallpaper64.exe');
+const capture = join(codeRoot, 'extension', 'native-wallpaper', 'capture.exe');
+async function hasComponent(path) {
+  try {
+    const info = await stat(path);
+    return info.isFile() && info.size > 0;
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
+    throw error;
+  }
+}
+export async function nativeSceneIssue() {
+  if (!(await hasComponent(copied))) {
+    if (!(await hasComponent(join(codeRoot, 'index.html'))))
+      return {
+        code: 'SETUP_REQUIRED',
+        message: '此目录尚未准备好。请从已安装的 ZL-Prelude\\app 打开「修改图片配置.bat」。尚未安装时请先运行「安装.bat」。'
+      };
+    return {
+      code: 'ENGINE_REQUIRED',
+      message: '此副本缺少 Wallpaper Engine 场景组件。请确认 Steam 已安装 Wallpaper Engine，再从已安装的 ZL-Prelude\\app 运行「安装.bat」补齐组件。'
+    };
+  }
+  if (!(await hasComponent(capture)))
+    return { code: 'CAPTURE_REQUIRED', message: '场景捕获组件 capture.exe 缺失或不完整，请检查安装包是否完整。' };
+  return null;
+}
 const sha = buffer => createHash('sha256').update(buffer).digest('hex');
 function playbackChanges(info, options, properties) {
   let changed = adaptInteractions(info, options.interactions, properties, options.sceneScripts !== false);
@@ -77,9 +106,9 @@ export async function openNativeScene({
   requireSceneAccess(root);
   if (!validRenderSize(width, height)) throw Error('原版场景输出尺寸无效。');
   signal?.throwIfAborted();
-  const copied = join(codeRoot, 'Windows', 'wallpaper-engine', 'wallpaper64.exe');
   await scopedPath(root, source);
-  await stat(copied);
+  const issue = await nativeSceneIssue();
+  if (issue) throw Object.assign(new Error(issue.message), { expose: true, status: 503, code: issue.code });
   const installedEngine = locateWallpaperEngine().catch(() => null);
   // Keep playback copies with their owner so discarding an upload also retires
   // its cache. Leave room for the engine's own nested shader hash filenames.
@@ -244,7 +273,7 @@ export async function openNativeScene({
       pointerBridge = nativePointer(copied, title, properties, spawn, {
         channel: () =>
           spawn(
-            join(codeRoot, 'extension', 'native-wallpaper', 'capture.exe'),
+            capture,
             ['--control', title, copied, installedPath],
             {
               cwd: codeRoot,
@@ -254,7 +283,7 @@ export async function openNativeScene({
           )
       });
     proc = spawn(
-      join(codeRoot, 'extension', 'native-wallpaper', 'capture.exe'),
+      capture,
       [title, copied, installedPath, String(width), String(height), directory, outputDir],
       { cwd: codeRoot, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
     );

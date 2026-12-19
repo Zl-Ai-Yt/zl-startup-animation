@@ -35,17 +35,9 @@ try {
     }
     # Windows-only build: the registered ChatGPT desktop app, verified as signed by OpenAI by
     # the native launcher itself (the same checks as every launch; it does not start the app).
-    $Launcher=Join-Path $PackageRoot 'extension\startup-host.exe'
-    Assert-AnimationSafePath -Path $Launcher -AllowedRoots @($PackageRoot) | Out-Null
-    $Report=Join-Path $RuntimePath 'install-discovery.json'
-    $Check=Start-Process -FilePath $Launcher -ArgumentList ('--check-only --report "'+$Report+'"') -Wait -PassThru -WindowStyle Hidden
-    $Info=$null
-    if(Test-Path -LiteralPath $Report){$Info=Get-Content -LiteralPath $Report -Raw -Encoding UTF8 | ConvertFrom-Json}
-    if(-not $Info -or -not $Info.target){if($Info -and $Info.error){throw ([string]$Info.error)};throw '未找到 Windows 版 ChatGPT 桌面应用，请先安装。'}
-    if($Check.ExitCode -ne 0){throw '无法验证 ChatGPT 的安装与签名。'}
-    $Target=[pscustomobject]@{mode='installed';appId=$Info.target.appId;executable=$Info.target.executable}
+    $Target=Get-AnimationVerifiedTarget -PackageRoot $PackageRoot
     if(-not $CheckOnly){
-        Write-Host 'ZL-Prelude-Windows v1.1.0  |  Zl-Ai-Yt  |  非官方工具，仅限个人非商业使用。'
+        Write-Host 'ZL-Prelude-Windows v1.1.1  |  Zl-Ai-Yt  |  非官方工具，仅限个人非商业使用。'
         Write-Host '将备份并调整识别到的 ChatGPT 快捷方式。接入后将先运行 ZL-Prelude-Windows 启动器，图标和名称可能保持原样。'
         Write-Host '启动器会通过本机调试接口调整聊天页面的背景和样式。接口会保持到 ChatGPT 完全退出。共享电脑请注意本机访问权限。' -ForegroundColor Yellow
     }

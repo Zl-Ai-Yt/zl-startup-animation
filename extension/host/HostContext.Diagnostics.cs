@@ -50,7 +50,33 @@ namespace ZLPreludeWindows {
             }
         }
 
+        static void TestMainEntry() {
+            const string main = "<Application Id='App' Executable='app/ChatGPT.exe'/>";
+            const string other = "<Application Id='Skydive' Executable='app/ChatGPT.exe' u:Parameters='--open-skydive'/>";
+            const string prefix = "<Package xmlns='urn:msix' xmlns:u='urn:uap10'><Applications>";
+            const string suffix = "</Applications></Package>";
+            var document = new XmlDocument { XmlResolver = null };
+            bool shared;
+            foreach (string xml in new[] { main + other, other + main, main }) {
+                document.LoadXml(prefix + xml + suffix);
+                if (MainExecutable(document, "ChatGPT.exe", out shared) != @"app\ChatGPT.exe" || shared != xml.Contains(other))
+                    throw new Exception("ChatGPT 主入口顺序测试失败。");
+            }
+            foreach (string xml in new[] { other, main + main, main.Replace("'App'", "'app'"),
+                main.Replace("app/", "../"), main.Replace("ChatGPT.exe", "Other.exe"), other.Replace("'Skydive'", "'App'") }) {
+                document.LoadXml(prefix + xml + suffix);
+                try { MainExecutable(document, "ChatGPT.exe", out shared); }
+                catch (InvalidOperationException e) { if (e.Message == MissingMain) continue; throw; }
+                throw new Exception("错误接受了缺失、重复或无效的 ChatGPT 主入口。");
+            }
+            document.LoadXml(prefix + main + other.Replace("app/", "elsewhere/") + suffix);
+            MainExecutable(document, "ChatGPT.exe", out shared);
+            if (shared) throw new Exception("不同路径的旧入口不能迁移。");
+        }
+
         void SelfTest() {
+            TestMainEntry();
+            Mark("mainEntryTestsPassedMs");
             if (LaunchMessages.Describe("ChatGPT is already running.").IndexOf("正在运行", StringComparison.Ordinal) < 0)
                 throw new Exception("启动消息映射失败。");
             if (Quote("C:\\one two\\") != "\"C:\\one two\\\\\"") throw new Exception("Argument quoting regression.");
