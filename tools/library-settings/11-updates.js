@@ -238,7 +238,7 @@ function createUpdates(services) {
       : '';
     $('updates-summary').textContent = summary;
     $('updates-summary').hidden = !summary;
-    let message = '可手动检查，也可在启动动画结束后自动检查。';
+    let message = '可手动检查，也可在启动时自动检查。';
     if (restricted) {
       message = data.scope === 'scene'
         ? '新的互动场景已暂停，图片、视频和原版 ChatGPT 仍可使用。'
