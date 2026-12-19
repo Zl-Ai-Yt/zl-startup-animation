@@ -32,9 +32,9 @@ namespace ZLPreludeWindows {
     }
 
     sealed class Options {
-        public bool Check, SelfTest, CoverTest, InstalledEntry, Cover = true;
+        public bool Check, SelfTest, CoverTest, InstalledEntry, Plain, Cover = true;
         public string Report, Root;
-        // "settings", "preview" or "compat-check": start that Node tool instead of the app.
+        // "settings", "updates" or "preview": start that Node tool instead of the app.
         public string Editor;
         internal static Options Parse(string[] args) {
             var options = new Options { Root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "..")) };
@@ -46,7 +46,10 @@ namespace ZLPreludeWindows {
                     case "--no-native-cover": options.Cover = false; break;
                     case "--native-cover": options.Cover = true; break;
                     case "--installed-entry": options.InstalledEntry = true; break;
-                    case "--settings": case "--preview": case "--compat-check":
+                    case "--plain":
+                        if (options.Plain) throw new ArgumentException("Duplicate plain mode.");
+                        options.Plain = true; break;
+                    case "--updates": case "--settings": case "--preview":
                         if (options.Editor != null) throw new ArgumentException("Select only one editor mode.");
                         options.Editor = args[i].Substring(2); break;
                     case "--report":
@@ -56,6 +59,11 @@ namespace ZLPreludeWindows {
                 }
             }
             if ((options.Check ? 1 : 0) + (options.SelfTest ? 1 : 0) + (options.CoverTest ? 1 : 0) > 1) throw new ArgumentException("Select only one diagnostic mode.");
+            if (options.Plain) {
+                if (options.Editor != null || options.Check || options.SelfTest || options.CoverTest || options.InstalledEntry)
+                    throw new ArgumentException("Plain mode cannot be combined with other modes.");
+                options.Cover = false;
+            }
             if (options.Editor != null) {
                 if (options.Check || options.SelfTest || options.CoverTest || options.InstalledEntry) throw new ArgumentException("Editor modes cannot be combined with launch or diagnostic modes.");
                 options.Cover = false;
