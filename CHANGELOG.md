@@ -1,5 +1,19 @@
 # 更新日志 · Changelog
 
+## v1.1.2
+
+- 升级到 v1.1.2 使用普通更新公告，由用户决定何时安装。v1.1.1 及更早版本不会因本次改动被强制升级。
+- v1.1.2 自带强制更新能力。只有有效且通过验签的紧急公告明确要求限制并命中当前版本，才会暂停指定的互动场景或启动增强。官方 ChatGPT 仍可从开始菜单打开。
+- 已有有效限制时，启动前显示更新提示。动画未结束或未看到系统通知时，仍可通过 `修改图片配置.bat` 打开更新中心，重新检查或手动下载。安装前仍需确认。
+- 离线缓存限制从上次成功确认紧急公告起最多持续 6 小时。断网重启可能仍受限。公告复查连接失败、验签失败、公告到期、有效撤销或升级后不再命中均可解除限制。仅 ZIP 下载失败时可重试，限制可能继续有效。
+
+### English
+
+- v1.1.2 is offered through an ordinary update notice. You choose when to install it. This change cannot force v1.1.1 or earlier versions to upgrade.
+- v1.1.2 supports mandatory updates. A valid signed emergency notice must explicitly restrict the installed version to pause specified interactive scenes or startup enhancements. The official ChatGPT app remains accessible from Windows Start.
+- A valid cached restriction triggers a prompt before playback. Run `修改图片配置.bat` to open Update Center even during playback or if you miss the notification. Recheck or download manually. Installation requires confirmation.
+- Cached restrictions can persist offline for up to 6 hours from the last successful confirmation. Restarting offline can leave the pause in place. A failed notice recheck or signature check, expiration, verified withdrawal or an upgrade outside the affected range lifts the pause. A failed ZIP transfer alone may leave it in effect. You can retry.
+
 ## v1.1.1
 
 - 修复 v1.1.0 在 ChatGPT 和 Skydive 共用 `ChatGPT.exe` 时可能误选 `!Skydive`、导致启动报错「Skydive is disabled.」的问题。
