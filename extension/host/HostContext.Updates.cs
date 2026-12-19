@@ -192,7 +192,8 @@ namespace ZLPreludeWindows {
         }
 
         static int RemainingGateTime(Stopwatch timer) {
-            return (int)Math.Max(0L, 1500L - timer.ElapsedMilliseconds);
+            // A signed offer also runs the bounded 4500 ms location check.
+            return (int)Math.Max(0L, 1500L + 4500L - timer.ElapsedMilliseconds);
         }
 
         const string VerifierUnavailableMessage = "暂时无法完成本机更新状态检查。可以先使用原版 ChatGPT，再从设置重试检查。";

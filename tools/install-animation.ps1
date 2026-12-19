@@ -37,7 +37,7 @@ try {
     # the native launcher itself (the same checks as every launch; it does not start the app).
     $Target=Get-AnimationVerifiedTarget -PackageRoot $PackageRoot
     if(-not $CheckOnly){
-        Write-Host 'ZL-Prelude-Windows v1.1.1  |  Zl-Ai-Yt  |  非官方工具，仅限个人非商业使用。'
+        Write-Host 'ZL-Prelude-Windows v1.1.2  |  Zl-Ai-Yt  |  非官方工具，仅限个人非商业使用。'
         Write-Host '将备份并调整识别到的 ChatGPT 快捷方式。接入后将先运行 ZL-Prelude-Windows 启动器，图标和名称可能保持原样。'
         Write-Host '启动器会通过本机调试接口调整聊天页面的背景和样式。接口会保持到 ChatGPT 完全退出。共享电脑请注意本机访问权限。' -ForegroundColor Yellow
     }

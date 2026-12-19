@@ -126,12 +126,12 @@ namespace ZLPreludeWindows {
                     Text = (offer.Scene ? "图片和视频仍可用。" : "不更新也能使用原版 ChatGPT。") +
                         (target.Running.Length > 0 ? "已打开的窗口不会被关闭或重置。" : "") +
                         (offer.Id != null ? "\n是否现在下载 ZL-Prelude v" + offer.Version + "？安装前会再次确认。" :
-                            "\n暂时无法自动下载，请通过下方仓库手动更新。"),
+                            "\n请在更新中心重新检查，或通过下方仓库手动更新。"),
                     AutoSize = true, Margin = new Padding(3, 0, 3, 10)
                 };
                 var manual = new LinkLabel { Text = ManualReleases, AutoSize = true, Margin = new Padding(3, 0, 3, 10) };
                 var status = new Label { AutoSize = true };
-                var download = ChoiceButton("现在下载更新");
+                var download = ChoiceButton(offer.Id == null ? "打开更新中心" : "现在下载更新");
                 var plain = ChoiceButton("打开原版 ChatGPT");
                 Button keep = offer.Scene ? ChoiceButton("继续使用图片 / 视频") : null;
                 var elapsed = Stopwatch.StartNew();
@@ -142,7 +142,7 @@ namespace ZLPreludeWindows {
                 Action failed = () => {
                     if (pending != null) { pending.Dispose(); pending = null; }
                     description.Text = "无法连接更新中心。请重试，或前往下方仓库手动下载。";
-                    download.Text = "重试下载";
+                    download.Text = offer.Id == null ? "重试打开更新中心" : "重试下载";
                     download.Enabled = true;
                     manual.Enabled = true;
                     elapsed.Restart();
@@ -157,12 +157,12 @@ namespace ZLPreludeWindows {
                 plain.Click += (s, e) => { choice = StartupChoice.Plain; window.Close(); };
                 if (offer.Scene) keep.Click += (s, e) => { choice = StartupChoice.Continue; window.Close(); };
                 download.Click += (s, e) => {
-                    if (pending != null || offer.Id == null) return;
+                    if (pending != null) return;
                     try {
                         download.Enabled = false;
                         manual.Enabled = false;
                         status.Text = "正在打开更新中心… 关闭此窗口可取消。";
-                        pending = OpenCenter(offer);
+                        pending = OpenCenter(offer.Id == null ? null : offer);
                         elapsed.Restart();
                     } catch { failed(); }
                 };
@@ -175,7 +175,7 @@ namespace ZLPreludeWindows {
                     try {
                         if (elapsed.ElapsedMilliseconds >= HandoffMs) { failed(); return; }
                         if (!pending.Ready) return;
-                        if (!pending.Confirm()) { failed(); return; }
+                        if (!(offer.Id == null ? pending.Wait() : pending.Confirm())) { failed(); return; }
                         choice = StartupChoice.Transferred;
                         timer.Stop();
                         window.Close();
@@ -189,7 +189,6 @@ namespace ZLPreludeWindows {
                 actions.Controls.Add(plain);
                 if (offer.Scene) actions.Controls.Add(keep);
                 actions.Controls.Add(download);
-                download.Visible = offer.Id != null;
                 window.Controls.Add(stack);
                 window.AcceptButton = plain;
                 window.CancelButton = plain;

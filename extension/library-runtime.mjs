@@ -357,6 +357,8 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
           continue;
         }
         refreshEarlySkin(client).catch(() => {});
+        // Use the native notice channel even if this opening never completes.
+        if (!applyOnly) void pollUpdates(currentClient, null, ticket).catch(() => {});
         return result;
       }
       throw new Error('素材设置连续变化，请保存完成后再启动。');
@@ -564,14 +566,17 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
   }
   async function pollUpdates(checked, status, ticket) {
     const active = () => currentOwner(checked, ticket);
-    if (!updates || !active() || !completeLayer(status)) return;
+    if (!updates || !active()) return;
     observeOpening(checked, status, ticket);
     // applyOnly has no reveal signal. Inherit qualification only from a real,
     // completed opening of this same runtime; don't reset its poll schedule.
-    if (!completedOpening || (!sourceApplyOnly && status.windowRevealed !== true)) return;
+    const mandatoryOnly = !completeLayer(status) || !completedOpening ||
+      (!sourceApplyOnly && status.windowRevealed !== true);
+    if (mandatoryOnly && sourceApplyOnly) return;
     if (pollPending || Date.now() < nextPoll) return;
     pollPending = true;
-    nextPoll = Date.now() + 5 * 60000;
+    // Keep the first completed heartbeat available for ordinary reminders.
+    if (!mandatoryOnly) nextPoll = Date.now() + 5 * 60000;
     try {
       if (!updater) {
         const { createUpdateService } = await import('./update/service.mjs');
@@ -579,6 +584,7 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
         updater ??= createUpdateService(root);
       }
       const view = await updater.check();
+      if (mandatoryOnly && !view.blocked) return;
       if (!active() || !view.automatic || view.level === 'none' || view.skipped || view.snoozeUntil) return;
       let notify = updates.notify;
       if (!notify && process.platform === 'win32') {
@@ -586,7 +592,7 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
         if (supportsLocalNotice(root)) notify = notice => showLocalNotice(root, notice, life.signal);
       }
       if (notify && active()) {
-        const notice = await updater.takeNotice();
+        const notice = await updater.takeNotice({ mandatoryOnly });
         if (notice && active()) await notify(notice);
       }
     } finally {

@@ -15,9 +15,8 @@ const CONTEXT = {
   platform: 'win32-x64'
 };
 
-// Deliberately no remote or settings switch. Enable enforcement only in a
-// separately reviewed build with tested Windows native-launch fallback.
-const ENFORCE_RESTRICTIONS = false;
+// Build-time only. The signed emergency role alone can request a pause.
+const ENFORCE_RESTRICTIONS = true;
 
 function check(condition) {
   if (!condition) throw new Error('Invalid update policy.');

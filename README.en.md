@@ -1,6 +1,6 @@
 <p align="center"><img src="brand/zl-prelude.png" width="96" height="96" alt="ZL-Prelude-Windows"></p>
 
-# ZL-Prelude-Windows v1.1.1
+# ZL-Prelude-Windows v1.1.2
 
 [简体中文](README.md) · **English** · [Download the installer](https://github.com/Zl-Ai-Yt/zl-startup-animation/releases) · [Report an issue](https://github.com/Zl-Ai-Yt/zl-startup-animation/issues)
 
@@ -10,13 +10,15 @@ Turn an image, a video or an interactive scene into an opening animation that de
 
 > **Users on v1.0.x must upgrade manually the first time.** Follow “Manual upgrade” below to back up your data and restore your original shortcuts. Do not extract over the old version. For subsequent updates, open **Update Center** in settings with `修改图片配置.bat`. The title bar entry is not guaranteed.
 
-## Launch fix in v1.1.1
+## Updating to v1.1.2
 
-This release fixes a shortcut launch failure caused by selecting the Skydive entry. Some Windows packages register both ChatGPT and Skydive against the same `ChatGPT.exe`. In v1.1.0 this could trigger “ChatGPT failed to start. Skydive is disabled.”
+**The update to v1.1.2 uses an ordinary update notice.** You choose when to install it. This change cannot force an upgrade on v1.1.1 or any earlier version. If your installation supports in-place updates, run `修改图片配置.bat` in the installed `ZL-Prelude\app` folder and select 更新中心 (Update Center) → 检查更新 (Check for updates).
 
-The launcher now selects only the main application with ID `App` in the official package manifest. If that entry is missing, ambiguous or fails verification, the launcher displays an error and stops. You can leave Skydive disabled.
+**Once installed, v1.1.2 can enforce mandatory updates.** Only a verified, unexpired emergency notice that explicitly restricts your installed version can pause the specified interactive scenes or startup enhancements. This affects ZL Prelude only. You can still open the official ChatGPT app from Windows Start. Installation always requires your confirmation.
 
-**After an in-place update from v1.1.0**, the first launch from an integrated shortcut rechecks any saved `!Skydive` target. If both entries belong to the same official package, share the same executable path and pass signature verification, the launcher corrects the target to `!App`. Media, settings and shortcut backups stay in place. If verification fails, keep the installation records and open ChatGPT from Windows Start. A fresh installation in another folder has its own media library.
+### Upgrading from v1.1.0
+
+v1.1.2 retains the launch fix from v1.1.1. The launcher requires a single verified `App` entry in the official manifest. On the first launch from an integrated shortcut, it corrects an old `!Skydive` target to `!App` after verifying the package, executable path and signature. If verification fails, keep the installation records and open ChatGPT from Windows Start. You can leave Skydive disabled.
 
 ## First installation
 
@@ -47,7 +49,16 @@ If you selected the desktop during setup, open **`Desktop\ZL-Prelude\app\修改�
 
 ## Update Center
 
-**`修改图片配置.bat` → 更新中心 (Update Center) → 检查更新 (Check for updates)**. Check the version, last successful check and automatic check preference. When enabled, checks normally run after the opening animation at least six hours apart. There is no resident update service.
+**`修改图片配置.bat` → 更新中心 (Update Center) → 检查更新 (Check for updates)**. Automatic checks, when enabled, can start during the opening animation and run at least six hours apart. Ordinary reminders wait for the animation to finish. There is no resident update service.
+
+### If startup enhancements are paused
+
+- If a valid restriction is already cached, a prompt appears before playback. Depending on whether the installer can be verified, you can start the download or open Update Center. You can also open the original ChatGPT app.
+- If a notice arrives during playback, you can click the Windows notification. If you miss it or the animation has not finished, run `修改图片配置.bat` in the installed folder and open Update Center. If the download cannot be verified, check again or download manually from the [Releases page](https://github.com/Zl-Ai-Yt/zl-startup-animation/releases).
+- **A cached restriction can last offline for up to 6 hours from the last successful confirmation of the emergency notice.** Startup reads the local cache, so restarting offline can still leave the animation paused. Restarting does not reset the timer. The pause ends at the six-hour limit, when the notice expires, upon verified withdrawal, or when the installed version falls outside the affected range.
+- If a notice recheck fails because of a connection or signature error, the pause ends immediately. If the notice was verified and only the ZIP download failed, the restriction can remain active. Retry the download. A successful recheck can reinstate a restriction that still applies.
+
+### Download and installation
 
 1. When an eligible update is offered at a supported location, click 下载更新 (download). A retry rechecks the signed announcement and release asset online first. A retained ZIP is reused only when bound to this installation and the active target, after signature, path, size and SHA-256 checks. Expired or withdrawn offers and failed online checks cannot authorize a cached install.
 2. After 已下载并通过校验 (downloaded and verified), save work, click 关闭程序并更新 (close and update) and confirm. **Each installation requires fresh confirmation.** Exit ChatGPT including its tray process, preview and settings yourself. Stay online and wait for the update and self-check to finish before reopening.
