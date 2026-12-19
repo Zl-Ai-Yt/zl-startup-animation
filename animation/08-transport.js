@@ -16,6 +16,32 @@ function createTransport(services) {
   } = services.setup;
   const { pauseMotion, playMotion, resetMotion, seekMotion, finishMotion } = services.motion;
   const { syncClosingAnimations, render } = services.drawing;
+  const installedOpening = services.drawing.closingLocked;
+  const boundaryMs = services.motion.collapseStart * 1000, holdMs = boundaryMs - 1;
+  let holding = false;
+  // One clock for scheduled starts, ordinary frames and pause/visibility snapshots.
+  // No wall-clock debt crosses this boundary, even after a long main-thread stall.
+  function timeline(now, advance = true) {
+    const raw = Math.min(duration, Math.max(0, (now - services.setup.origin) * services.setup.timeScale));
+    if (!services.drawing.closingLocked) return raw;
+    const boundary = raw >= boundaryMs;
+    if (advance && raw >= services.motion.motionStart * 1000) {
+      const allowed = window.ZL_PRELUDE_WINDOWS_TRY_CLOSE(boundary);
+      if (boundary && allowed) {
+        holding = false;
+        const releaseAt = syncClosingAnimations(boundaryMs, true, now, true);
+        services.setup.origin = releaseAt - boundaryMs / services.setup.timeScale;
+        services.setup.lastUI = -Infinity;
+        return boundaryMs;
+      }
+      if (boundary && !holding) {
+        holding = true;
+        services.setup.lastUI = -Infinity;
+        syncClosingAnimations(holdMs, false, now);
+      }
+    }
+    return Math.min(raw, holdMs);
+  }
   function updateButton() {
     pause.textContent = services.setup.playing ? '暂停播放' : '继续播放';
     root.dataset.playing = String(services.setup.playing);
@@ -125,6 +151,14 @@ function createTransport(services) {
     root.dataset.introElapsed = (services.setup.introElapsed / 1000).toFixed(3);
   }
   function freezeClock(now) {
+    // A delayed first rAF can leave the JS intro flag set although the planned
+    // worker start has already reached the fully coloured frame on the compositor.
+    const planned = services.setup.plannedStart;
+    if (services.drawing.closingLocked && services.setup.introActive && planned !== null &&
+        (now - planned) * services.setup.timeScale >= boundaryMs) {
+      hideIntro();
+      services.setup.origin = planned;
+    }
     if (services.setup.introActive) {
       services.setup.introStartupToken++;
       services.setup.introElapsed = Math.min(
@@ -132,7 +166,7 @@ function createTransport(services) {
         Math.max(0, (now - services.setup.introOrigin) * services.setup.timeScale)
       );
       root.dataset.introElapsed = (services.setup.introElapsed / 1000).toFixed(3);
-    } else services.setup.elapsed = Math.min(duration, (now - services.setup.origin) * services.setup.timeScale);
+    } else services.setup.elapsed = timeline(now, false);
     stop();
     if (!services.setup.introActive) render(services.setup.elapsed);
   }
@@ -149,8 +183,13 @@ function createTransport(services) {
     pause.disabled = true;
     $('.end-description').textContent =
       services.setup.mode === 'launch' ? '正在显示 ChatGPT…' : skipped ? '已跳至结尾' : '预览完成';
-    finishMotion();
-    send('complete');
+    try {
+      finishMotion();
+    } catch (error) {
+      console.warn('ZL-Prelude-Windows background motion:', error?.message);
+    } finally {
+      send('complete');
+    }
   }
   function tick(now) {
     if (!services.setup.playing) return;
@@ -170,10 +209,7 @@ function createTransport(services) {
       if (planned !== null) {
         // Worker and compositor already started at the planned moment; catch up to them.
         services.setup.origin = planned;
-        services.setup.elapsed = Math.min(
-          duration,
-          Math.max(0, (now - services.setup.origin) * services.setup.timeScale)
-        );
+        services.setup.elapsed = timeline(now);
       } else {
         services.setup.elapsed = 0;
         services.setup.origin = now;
@@ -183,8 +219,9 @@ function createTransport(services) {
       services.setup.frame = requestAnimationFrame(tick);
       return;
     }
-    services.setup.elapsed = Math.min(duration, (now - services.setup.origin) * services.setup.timeScale);
-    render(services.setup.elapsed);
+    const wasHolding = holding;
+    services.setup.elapsed = timeline(now);
+    if (!holding || !wasHolding) render(services.setup.elapsed);
     if (services.setup.elapsed >= duration) {
       finish();
       return;
@@ -204,11 +241,14 @@ function createTransport(services) {
     else services.setup.origin = now - services.setup.elapsed / services.setup.timeScale;
     services.setup.playing = true;
     updateButton();
-    if (!scheduleLineStart(now)) syncClosingAnimations(services.setup.elapsed, !services.setup.introActive, now);
+    if (!scheduleLineStart(now))
+      syncClosingAnimations(services.setup.elapsed, !services.setup.introActive && !holding, now);
+    if (holding) playMotion();
     cancelAnimationFrame(services.setup.frame);
     services.setup.frame = requestAnimationFrame(tick);
   }
   function replay() {
+    if (installedOpening) return;
     services.setup.introStartupToken++;
     services.setup.introDuration = standardIntro;
     services.setup.initialAutoPlay = true;
@@ -226,15 +266,18 @@ function createTransport(services) {
     showIntro(services.setup.introStarted);
     play();
   }
+  if (services.drawing.closingLocked) window.ZL_PRELUDE_WINDOWS_SKIP_OPENING = () => finish(true);
   $('#replay').addEventListener('click', replay);
   $('.replay-end').addEventListener('click', replay);
   pause.addEventListener('click', () => {
+    if (installedOpening) return;
     services.setup.hiddenPause = false;
     if (services.setup.playing) freezeClock(performance.now());
     else play();
   });
   $('.skip').addEventListener('click', () => finish(true));
   slider.addEventListener('input', () => {
+    if (installedOpening) return;
     services.setup.initialAutoPlay = false;
     services.setup.hiddenPause = false;
     hideIntro();
@@ -263,7 +306,7 @@ function createTransport(services) {
       event.preventDefault();
       finish(true);
     }
-    if (event.code === 'Space' && event.target.tagName !== 'INPUT' && event.target.tagName !== 'BUTTON') {
+    if (!installedOpening && event.code === 'Space' && event.target.tagName !== 'INPUT' && event.target.tagName !== 'BUTTON') {
       event.preventDefault();
       pause.click();
     }
