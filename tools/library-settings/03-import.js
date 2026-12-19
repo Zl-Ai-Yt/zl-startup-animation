@@ -1,8 +1,14 @@
 // 导入：上传、场景导入（含互动检测报告）、多文件导入流程
 function createImports(services) {
   const { token, $, mimeByExt, MAX_MEDIA_BYTES, abortError, call, status, lockControls, syncDraft } = services.model;
-  const { fixedCard, acceptState, loadGrid } = services.library;
+  const { fixedCard, updateDirty, acceptState, loadGrid } = services.library;
   let sceneNoticeShown = false;
+  function sceneAccess(signal) {
+    return call('library/scene/access', undefined, { signal, timeout: 5000 });
+  }
+  function resultError(result, fallback) {
+    return Object.assign(new Error(result?.error || fallback), { code: result?.code });
+  }
   function upload(file, mime, id, signal, onProgress) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
@@ -24,15 +30,28 @@ function createImports(services) {
       xhr.upload.onprogress = e => {
         if (e.lengthComputable) onProgress(e.loaded / e.total);
       };
-      xhr.onerror = () => finish(new Error('原素材上传中断，请检查本机设置程序是否仍在运行。'));
-      xhr.ontimeout = () => finish(new Error('原素材上传超时，请重试。'));
+      const transportFailure = async message => {
+        let error = new Error(message);
+        // Chrome may report an early 409 while a large body is in flight as
+        // a transport error. Re-read the signed local gate, not a stale UI flag.
+        if (mime.startsWith('application/') && !signal.aborted) {
+          try {
+            await sceneAccess(signal);
+          } catch (checked) {
+            if (checked.code === 'UPDATE_REQUIRED') error = checked;
+          }
+        }
+        finish(signal.aborted ? abortError() : error);
+      };
+      xhr.onerror = () => void transportFailure('原素材上传中断，请检查本机设置程序是否仍在运行。');
+      xhr.ontimeout = () => void transportFailure('原素材上传超时，请重试。');
       xhr.onabort = () => finish(abortError());
       xhr.onload = () => {
         try {
           const value = JSON.parse(xhr.responseText);
-          finish(xhr.status === 200 ? null : new Error(value.error || '原素材保存失败。'), value);
+          finish(xhr.status === 200 ? null : resultError(value, '原素材保存失败。'), value);
         } catch {
-          finish(new Error('原素材上传结果无法读取，请重试。'));
+          void transportFailure('原素材上传结果无法读取，请重试。');
         }
       };
       signal.addEventListener('abort', cancel, { once: true });
@@ -134,15 +153,22 @@ function createImports(services) {
   async function scenePoster(job, signal) {
     if (job.scene.manifest.rendererProfile === 'wallpaper-engine-native-v1') {
       const response = await fetch(job.posterUrl, { signal });
-      if (!response.ok) throw new Error('无法读取原版引擎绘制的首帧。');
+      if (!response.ok) {
+        let value;
+        try {
+          value = await response.json();
+        } catch {}
+        throw resultError(value, '无法读取原版引擎绘制的首帧。');
+      }
       return response.blob();
     }
     throw new Error('此场景未准备好由 Wallpaper Engine 原版绘制的首帧。请导入原始 PKG。');
   }
   async function importScene(file, mime, id, selected, signal, update) {
-    let job, result;
+    let job, project;
+    const completed = result => ({ ...result, projectSupplied: !!project });
     try {
-      const project = /\.pkg$/i.test(file.name) ? await projectFor(file, selected) : undefined;
+      project = /\.pkg$/i.test(file.name) ? await projectFor(file, selected) : undefined;
       await upload(file, mime, id, signal, p => update('上传场景原包 ' + Math.round(p * 100) + '%'));
       if (signal.aborted) throw abortError();
       job = await call('library/scene/start', { id, ...(project ? { project } : {}) }, { signal });
@@ -156,18 +182,12 @@ function createImports(services) {
         await wait(300, signal);
         job = await call('library/scene/status?jobId=' + encodeURIComponent(job.jobId), undefined, { signal });
       }
-      if (job.status !== 'awaiting-cover') throw new Error(job.error || '场景导入未完成。');
+      // A matching scene can finish before the server needs a new cover.
+      if (job.status === 'completed' && job.item) return completed(job);
+      if (job.status !== 'awaiting-cover') throw resultError(job, '场景导入未完成。');
       const compatibility = job.compatibility || job.scene.manifest.compatibility;
-      if (job.projectSource === 'workshop' && job.propertyCount)
-        importNotice(
-          file.name,
-          '已在本机 Steam 创意工坊找到同一壁纸，自动带上 project.json 中的 ' + job.propertyCount + ' 项场景选项。'
-        );
-      if (compatibility?.status === 'partial') {
-        const note = window.ZLPreludeWindowsCompatLoader.summary(compatibility);
-        importNotice(file.name, '部分兼容：' + (note || '保留可支持的动态效果；部分原引擎功能未还原。'));
+      if (compatibility?.status === 'partial')
         update('正在准备动态兼容场景，保留受支持的雨、雾等自动动效');
-      }
       const poster = await scenePoster(job, signal);
       const prepared = await window.imageSettings.importImage(
         new File([poster], 'scene-cover.png', { type: poster.type || 'image/png' }),
@@ -176,18 +196,29 @@ function createImports(services) {
       );
       if (signal.aborted) throw abortError();
       update('正在提交场景与增强线稿');
-      // Do not abort the short commit request: its settled terminal state is
+      // Do not abort the commit request: its settled terminal state is
       // needed to report whether the item was actually committed before cancel.
-      result = await call('library/scene/commit', { jobId: job.jobId, prepared }, { timeout: 60000 });
-      if (result.status !== 'completed') throw new Error(result.error || '场景保存失败。');
-      return result;
+      const result = await call('library/scene/commit', { jobId: job.jobId, prepared }, { timeout: 180000 });
+      if (result.status !== 'completed') throw resultError(result, '场景保存失败。');
+      if (!result.reused) {
+        if (job.projectSource === 'workshop' && job.propertyCount)
+          importNotice(
+            file.name,
+            '已在本机 Steam 创意工坊找到同一壁纸，自动带上 project.json 中的 ' + job.propertyCount + ' 项场景选项。'
+          );
+        if (compatibility?.status === 'partial') {
+          const note = window.ZLPreludeWindowsCompatLoader.summary(compatibility);
+          importNotice(file.name, '部分兼容：' + (note || '保留可支持的动态效果；部分原引擎功能未还原。'));
+        }
+      }
+      return completed(result);
     } catch (error) {
       if (job?.jobId) {
-        const settled = await call('library/scene/cancel', { jobId: job.jobId }, { timeout: 60000 });
-        if (settled.status === 'completed') return settled;
+        const settled = await call('library/scene/cancel', { jobId: job.jobId }, { timeout: 180000 });
+        if (settled.status === 'completed') return completed(settled);
         if (settled.code === 'CLEANUP_PENDING') throw new Error(settled.error);
       }
-      if (job?.interactionReport && !signal.aborted && error.name !== 'AbortError') {
+      if (job?.interactionReport && !signal.aborted && error.name !== 'AbortError' && error.code !== 'UPDATE_REQUIRED') {
         importNotice(file.name, interactionReportText(job.interactionReport) + ' 素材未保存，详见导入错误。');
         $('import-notices').open = true;
       }
@@ -231,10 +262,6 @@ function createImports(services) {
       status('固定素材请只选择一个素材；可同时选择它对应的 project.json。', true);
       return;
     }
-    if (!sceneNoticeShown && queue.some(file => /\.(pkg|zl-prelude-windows-scene)$/i.test(file.name))) {
-      if (!confirm('场景可能包含由 Wallpaper Engine 执行的脚本。请仅导入来源可信的场景。继续导入吗？')) return;
-      sceneNoticeShown = true;
-    }
     services.model.busy = true;
     services.model.importController = new AbortController();
     const controller = services.model.importController;
@@ -243,9 +270,53 @@ function createImports(services) {
     $('import-notice-list').replaceChildren();
     $('import-notices').hidden = true;
     $('import-notices').open = false;
-    let success = 0,
+    let added = 0,
+      reused = 0,
       failures = 0,
+      pausedScenes = 0,
+      pauseMessage = '',
       cleanupFailed = false;
+    function summary() {
+      return [
+        '新增 ' + added + ' 个',
+        '已复用 ' + reused + ' 个',
+        ignored && '已略过 ' + ignored + ' 个其他类型文件',
+        pausedScenes && '已暂停 ' + pausedScenes + ' 个互动场景',
+        failures && '失败 ' + failures + ' 个'
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    }
+    function acceptImport(file, result) {
+      const { item } = result;
+      if (result.reused) reused++;
+      else added++;
+      acceptState(result.state);
+      // An upload ID isn't necessarily the ID of the material the user selected.
+      if (fixed && !controller.signal.aborted) {
+        services.model.draft.fixedId = item.id;
+        services.model.items = [item];
+        services.model.browseToken = result.browseToken;
+        fixedCard();
+        updateDirty();
+      }
+      let note;
+      if (result.reused) {
+        note = '已复用素材库中的“' + item.name + '”。';
+        if (item.enabled === false) note += '该素材仍未启用轮换。';
+        if (item.kind === 'scene') {
+          note += '原有场景和互动设置已保留。';
+          if (result.projectSupplied)
+            note += '本次未覆盖 project.json。如需更新，请在“互动与场景选项”中点击“选择 project.json”。';
+        }
+      } else {
+        note =
+          '已新增。' +
+          (item.kind === 'scene' ? interactionReportText(result.interactionReport) : plainInteractionText(item.kind));
+      }
+      importNotice(file.name, note, item);
+      $('import-notices').open = true;
+    }
     try {
       for (let i = 0; i < queue.length; i++) {
         if (controller.signal.aborted) break;
@@ -253,8 +324,9 @@ function createImports(services) {
         // file when its turn comes, so only one large file is held at a time.
         let file = queue[i];
         const mime = mimeByExt[file.name.split('.').pop().toLowerCase()],
+          scene = mime?.startsWith('application/'),
           id = crypto.randomUUID();
-        let preparedItem = false;
+        let preparedItem = false, uploadAttempted = false;
         const step = new AbortController(),
           cancel = () => step.abort();
         controller.signal.addEventListener('abort', cancel, { once: true });
@@ -263,27 +335,32 @@ function createImports(services) {
             throw new Error(
               '格式不支持。请选择图片、MP4、M4V、WebM、MOV、OGV / Ogg、.pkg 或 .zl-prelude-windows-scene。'
             );
+          if (scene) {
+            // An existing pause must win over file loading, banners and upload.
+            await sceneAccess(step.signal);
+            if (controller.signal.aborted) throw abortError();
+            if (!sceneNoticeShown) {
+              if (!confirm('场景可能包含由 Wallpaper Engine 执行的脚本。请仅导入来源可信的场景。继续导入吗？')) {
+                controller.abort();
+                break;
+              }
+              sceneNoticeShown = true;
+            }
+          }
           if (!file.size) throw new Error('文件为空，请重新选择。');
           if (file.size > MAX_MEDIA_BYTES) throw new Error('超过单个素材 1 GiB 的上限。');
           showProgress(i + 1, queue.length, file.name, '读取素材并保存原文件', 0);
           if (typeof file.load === 'function') file = await file.load(step.signal);
+          if (step.signal.aborted) throw abortError();
+          uploadAttempted = true;
           services.model.pendingUpload = id;
-          if (mime.startsWith('application/')) {
+          if (scene) {
             const result = await importScene(file, mime, id, selected, step.signal, label =>
               showProgress(i + 1, queue.length, file.name, label)
             );
             preparedItem = true;
-            success++;
-            acceptState(result.state);
-            if (fixed && !controller.signal.aborted) {
-              services.model.draft.fixedId = result.item.id;
-              services.model.items = [result.item];
-              services.model.browseToken = result.browseToken;
-              fixedCard();
-            }
-            importNotice(file.name, interactionReportText(result.interactionReport), result.item);
-            $('import-notices').open = true;
-            showProgress(i + 1, queue.length, file.name, '场景与互动检查完成', 100);
+            acceptImport(file, result);
+            showProgress(i + 1, queue.length, file.name, result.reused ? '已复用原场景' : '场景与互动检查完成', 100);
             continue;
           }
           let phase = '正在读取素材…',
@@ -320,22 +397,17 @@ function createImports(services) {
           }
           if (controller.signal.aborted) throw abortError();
           showProgress(i + 1, queue.length, file.name, '保存线稿与缩略图');
-          // The short commit settles before cancellation can choose a fixed item.
-          const result = await call('library/prepare', { id: results[1].id, prepared: results[0] }, { timeout: 60000 });
+          // Wait for duplicate verification and commit even if cancellation arrives.
+          const result = await call(
+            'library/prepare',
+            { id: results[1].id, prepared: results[0] },
+            { timeout: 180000 }
+          );
           preparedItem = true;
-          success++;
-          acceptState(result.state);
-          if (fixed && !controller.signal.aborted) {
-            services.model.draft.fixedId = result.item.id;
-            services.model.items = [result.item];
-            services.model.browseToken = result.browseToken;
-            fixedCard();
-          }
-          importNotice(file.name, plainInteractionText(result.item.kind));
-          $('import-notices').open = true;
-          showProgress(i + 1, queue.length, file.name, '准备与互动检查完成', 100);
+          acceptImport(file, result);
+          showProgress(i + 1, queue.length, file.name, result.reused ? '已复用原素材' : '准备与互动检查完成', 100);
         } catch (error) {
-          if (mime && file.size && file.size <= MAX_MEDIA_BYTES && !preparedItem) {
+          if (uploadAttempted && !preparedItem) {
             try {
               await call('library/discard', { id }, { timeout: 10000 });
             } catch (cleanupError) {
@@ -350,9 +422,15 @@ function createImports(services) {
             showProgress(i + 1, queue.length, file.name, '导入已取消', 0);
             break;
           }
-          failures++;
           importError(file.name, error.message);
-          showProgress(i + 1, queue.length, file.name, '导入失败，任务已结束', 0);
+          if (error.code === 'UPDATE_REQUIRED') {
+            pausedScenes++;
+            pauseMessage = error.message;
+            showProgress(i + 1, queue.length, file.name, '互动场景已暂停，未加入素材库', 0);
+          } else {
+            failures++;
+            showProgress(i + 1, queue.length, file.name, '导入失败，任务已结束', 0);
+          }
         } finally {
           services.model.pendingUpload = null;
           controller.signal.removeEventListener('abort', cancel);
@@ -360,40 +438,31 @@ function createImports(services) {
         }
       }
       if (services.model.draft.mode === 'rotation') await loadGrid('rotation-grid');
-      if (controller.signal.aborted)
-        status(
-          '已取消导入；已完成 ' +
-            success +
-            ' 个素材，固定选择未保存。' +
-            (cleanupFailed ? '部分临时文件未能确认回收，请重新打开设置页后重试。' : ''),
-          cleanupFailed
-        );
-      else if (fixed && success)
-        status(
-          '素材已准备好。点击“保存设置”，固定使用它。' +
-            (failures ? '另有 ' + failures + ' 个失败，详见下方。' : '') +
-            (cleanupFailed ? '部分临时文件未能确认回收，路径见下方。' : ''),
-          !!failures || cleanupFailed
-        );
-      else
-        status(
-          '已准备 ' +
-            success +
-            ' / ' +
-            queue.length +
-            ' 个素材。' +
-            (ignored ? '已略过 ' + ignored + ' 个其他类型文件。' : '') +
-            (failures ? '失败原因见下方。' : '固定选择保持不变。') +
-            (cleanupFailed ? '部分临时文件未能确认回收。' : ''),
-          !!failures || cleanupFailed
-        );
+      let message;
+      if (controller.signal.aborted) message = '已取消导入。' + summary() + '。固定选择未保存。';
+      else if (fixed && (added || reused)) {
+        const current = services.model.state;
+        message =
+          (reused ? '已复用库中素材，未重复添加。' : '素材已添加。') +
+          (current.mode === 'fixed' && current.fixedId === services.model.draft.fixedId
+            ? '这已是当前固定素材。'
+            : '点击“保存设置”即可固定使用。');
+      } else message = summary() + '。固定选择保持不变。';
+      if (pausedScenes) message += pauseMessage;
+      if (failures) message += '失败原因见下方。';
+      if (cleanupFailed) message += '部分临时文件未能确认回收，路径见下方。';
+      status(message, !!(failures || pausedScenes || cleanupFailed));
     } finally {
-      $('progress-label').textContent = controller.signal.aborted
-        ? '导入已取消 · 已完成 ' + success + ' 个素材'
-        : failures
-          ? '导入已结束 · 成功 ' + success + ' 个，失败 ' + failures + ' 个'
-          : '导入已完成 · ' + success + ' 个素材';
-      $('progress-bar').value = controller.signal.aborted || failures ? 0 : 100;
+      const label = controller.signal.aborted
+        ? '导入已取消'
+        : failures || pausedScenes
+          ? '导入已结束'
+          : '导入已完成';
+      $('progress-label').textContent = label + ' · ' + summary();
+      $('progress-detail').textContent = reused
+        ? '相同文件直接使用库中已有素材，不改变原有轮换开关和顺序。'
+        : '已添加的素材会保留在素材库中。';
+      $('progress-bar').value = controller.signal.aborted || failures || pausedScenes ? 0 : 100;
       services.model.busy = false;
       services.model.importController = null;
       lockControls();

@@ -491,25 +491,42 @@ function createLibrary(services) {
     syncDraft();
     acceptState(await call('library'), { reset });
   }
-  function preview(id, interactive = false) {
+  async function preview(id, interactive = false, scene = interactive) {
     syncDraft();
     if (services.model.busy || services.model.saving) return;
     if (dirty() || services.model.conflict) {
       status('有未保存的设置，请先保存（包括轮换类型、顺序和画面设置），再预览。', true);
       return;
     }
-    const popup = window.open(
+    const url =
       (interactive ? '/tools/scene-preview.html' : '/index.html') +
-        '?token=' +
-        encodeURIComponent(token) +
-        (id ? '&item=' + encodeURIComponent(id) : ''),
-      '_blank',
-      'width=1100,height=820'
-    );
-    if (popup) {
-      previews.add(popup);
-      status('已打开' + (interactive ? '互动场景' : '动画') + '预览，轮换次数不变。');
-    } else status('浏览器阻止了预览窗口，请允许此本地页面打开弹窗。', true);
+      '?token=' +
+      encodeURIComponent(token) +
+      (id ? '&item=' + encodeURIComponent(id) : '');
+    // Open a blank tab during the click, so its async local check does not
+    // lose the browser activation. Do not load scene content before approval.
+    const popup = window.open(scene ? 'about:blank' : url, '_blank', 'width=1100,height=820');
+    if (!popup) {
+      status('浏览器阻止了预览窗口，请允许此本地页面打开弹窗。', true);
+      return;
+    }
+    previews.add(popup);
+    if (scene) {
+      try {
+        await call('library/scene/access', undefined, { timeout: 5000 });
+        if (popup.closed) return;
+        syncDraft();
+        if (services.model.busy || services.model.saving || dirty() || services.model.conflict)
+          throw new Error('设置已变化，请保存后重新打开预览。');
+        popup.location.replace(url);
+      } catch (error) {
+        previews.delete(popup);
+        popup.close();
+        status(error.message, true);
+        return;
+      }
+    }
+    status('已打开' + (interactive ? '互动场景' : '动画') + '预览，轮换次数不变。');
   }
   async function exportScene(item) {
     await mutate(async () => {
@@ -660,7 +677,7 @@ function createLibrary(services) {
         const entries =
           item.kind === 'scene'
             ? [
-                ['预览开场动画', () => preview(item.id), 'play'],
+                ['预览开场动画', () => preview(item.id, false, true), 'play'],
                 ['导出场景包', () => exportScene(item), 'download']
               ]
             : [];

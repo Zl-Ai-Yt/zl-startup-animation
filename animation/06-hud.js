@@ -4,12 +4,13 @@ function createHud(services) {
   const { phaseAnimations } = services.closing;
   // HUD text for timeline time t (ms). Shared by the compositor glyphs and the fallback.
   function hudText(t) {
+    const pictureReady = typeof window !== 'undefined' && window.ZL_PRELUDE_WINDOWS_TRY_CLOSE ? '上色完成' : '画面就绪';
     const s = t / 1000,
       p = progress(t),
       color = smooth((s - 3.1) / 0.24);
     return {
       ratio: `${(p * 100).toFixed(2).padStart(5, '0')}%`,
-      phase: s < 3.1 ? '勾勒轮廓' : color < 1 ? '填充色彩' : p < 1 ? '合成画面' : '画面就绪',
+      phase: s < 3.1 ? '勾勒轮廓' : color < 1 ? '填充色彩' : p < 1 ? '合成画面' : pictureReady,
       timecode: `00:${String(Math.floor(s)).padStart(2, '0')}:${String(Math.floor((s % 1) * 30)).padStart(2, '0')}`
     };
   }

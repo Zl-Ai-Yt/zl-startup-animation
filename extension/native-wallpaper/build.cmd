@@ -6,8 +6,7 @@ rem Builds in this folder with relative names (g++ cannot open non-ASCII absolut
 rem and replaces capture.exe only after a successful build. Compiling and linking are two
 rem steps, using -pipe for the C++ source and windres for the file version.
 setlocal
-set "MINGW=C:\msys64\mingw64\bin"
-if exist "%MINGW%\g++.exe" (set "PATH=%MINGW%;%PATH%" & set "GPP=%MINGW%\g++.exe") else set "GPP=g++"
+set "GPP=g++"
 pushd "%~dp0"
 if not exist ..\..\Windows\runtime-temp mkdir ..\..\Windows\runtime-temp
 set "BUILD=..\..\Windows\runtime-temp\capture-%RANDOM%-%RANDOM%"

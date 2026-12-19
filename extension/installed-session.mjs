@@ -1,6 +1,7 @@
 // Only the verified parent Windows launcher owns the target and performs host operations.
 // The pipe carries requests, never a CLI flag declaring an arbitrary target trusted.
 import { main } from './run-windows.mjs';
+import { createLibraryRuntime } from './library-runtime.mjs';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
@@ -10,6 +11,7 @@ export function createParentHost(input = process.stdin, output = process.stdout)
     sequence = 0,
     closed = false;
   const pending = new Map(),
+    lateNotices = new Set(),
     // Events the host pushes without a request (protocol flag revealEvents).
     eventNames = new Set(['revealed']),
     eventHandlers = new Map();
@@ -87,6 +89,8 @@ export function createParentHost(input = process.stdin, output = process.stdout)
         }
         continue;
       }
+      // A late tray acknowledgement must not disconnect the animation host.
+      if (message.nonce === bootstrap.nonce && lateNotices.delete(message.id)) continue;
       const request = pending.get(message.id);
       if (!request || message.nonce !== bootstrap.nonce || typeof message.ok !== 'boolean') {
         fail(new Error('Unexpected animation host response.'));
@@ -104,10 +108,20 @@ export function createParentHost(input = process.stdin, output = process.stdout)
   input.on('end', () => fail(new Error('The verified animation host closed its pipe.')));
   input.on('error', fail);
   output.on('error', fail);
-  async function call(action, appPath = '', appId = '', port = 0) {
+  async function call(action, appPath = '', appId = '', port = 0, notice = null) {
     const context = await ready;
     if (closed) throw new Error('The verified animation host is disconnected.');
-    if (!['discover', 'inspect', 'launch', 'listener', 'cover-release', 'cover-hold', 'target-state'].includes(action))
+    const isNotice = action === 'update-notice';
+    const isCenter = action === 'update-center';
+    if (isCenter) {
+      if (context.updateCenter !== true || appPath !== '' || appId !== '' || port !== 0 || notice !== null)
+        throw new Error('Invalid update center request.');
+    } else if (isNotice) {
+      if (context.updateNotice !== true || appPath !== '' || appId !== '' || port !== 0 ||
+          typeof notice?.version !== 'string' || !/^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(notice.version) ||
+          !['normal', 'important', 'mandatory'].includes(notice.level))
+        throw new Error('Invalid update notice.');
+    } else if (!['discover', 'inspect', 'launch', 'listener', 'cover-release', 'cover-hold', 'target-state'].includes(action))
       throw new Error('Unsupported animation host request.');
     if ((action === 'cover-release' || action === 'cover-hold') && context.nativeCover !== true)
       throw new Error('The animation host does not own a native cover.');
@@ -116,11 +130,16 @@ export function createParentHost(input = process.stdin, output = process.stdout)
       input.ref?.();
       const requestTimeout = setTimeout(() => {
         pending.delete(id);
+        if (isNotice || isCenter) {
+          if (lateNotices.size >= 8) lateNotices.delete(lateNotices.values().next().value);
+          lateNotices.add(id);
+        }
         reject(new Error('The verified animation host request timed out.'));
         if (!pending.size) input.unref?.();
       }, 15000);
       pending.set(id, { resolve: resolvePromise, reject, timeout: requestTimeout });
-      output.write(JSON.stringify({ id, nonce: context.nonce, action, appPath, appId, port }) + '\n');
+      const extra = isNotice ? { version: notice.version, level: notice.level } : {};
+      output.write(JSON.stringify({ id, nonce: context.nonce, action, appPath, appId, port, ...extra }) + '\n');
     });
   }
   function on(name, handler) {
@@ -158,6 +177,15 @@ export async function runInstalledSession(args = process.argv.slice(2), override
     // The host has already started ChatGPT on bootstrap.port; its "launch" reply reports that start.
     return await (overrides.main || main)(args, {
       installedHost: transport.call,
+      ...(args.includes('--installed') && !args.includes('--attach-port') ? {
+        createLibraryRuntime: options => createLibraryRuntime({
+          ...options,
+          updates: { notify: bootstrap.updateNotice === true
+            ? notice => transport.call('update-notice', '', '', 0, notice)
+            : null,
+            openCenter: bootstrap.updateCenter === true ? () => transport.call('update-center') : null }
+        })
+      } : {}),
       freePort: async () => bootstrap.port,
       log: console.error,
       ...(bootstrap.nativeCover === true

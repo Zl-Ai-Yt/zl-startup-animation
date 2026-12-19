@@ -25,9 +25,19 @@ namespace ZLPreludeWindows {
 
         void Run() {
             if (options.CoverTest) return;
+            FileStream sessionLease = null;
             try {
+#if ZL_VERIFIED_UPDATE_GATE
+                lock (gate) timings["updateProtocol"] = "ZL-Prelude-UpdatePrompt-v2";
+#endif
                 SafePath(options.Root, true);
                 if (options.SelfTest) { SelfTest(); return; }
+                bool updating = !options.Plain && SessionBlocked(out sessionLease);
+                if (updating && (options.Editor != null || options.Check))
+                    throw new InvalidOperationException("更新正在进行或曾中断，请稍后再试。若仍无法打开，请自行保存并退出 ChatGPT、预览和设置窗口。" +
+                        "\n确认更新进程已结束。保留原目录和旁边的备份，不要运行其中的脚本。请在独立新目录解压并核验更新前原版本的正式包。" +
+                        "\n按 README 的说明，在中断的工具目录打开 PowerShell，用可信的 Node.js 22+ 调用已核验原版目录中的 transaction.mjs --recover-from-clean。" +
+                        "\n也可手动下载：\n" + ManualReleases);
                 string runtime = SafePath(Path.Combine(options.Root, "Windows", "runtime-temp"), false);
                 Directory.CreateDirectory(runtime);
                 runtimeDirectory = runtime;
@@ -37,16 +47,53 @@ namespace ZLPreludeWindows {
                 Environment.SetEnvironmentVariable("TMP", runtime);
                 Environment.SetEnvironmentVariable("PSModuleAnalysisCachePath", "NUL");
                 if (options.Editor != null) { RunEditor(runtime); return; }
-                if (!options.Check) AcquireStartupLock();
+                if (!options.Check && !options.Plain && !updating) AcquireStartupLock();
                 string installedAppId = null;
                 if (options.InstalledEntry) {
                     ReadInstallation(out installedAppId);
                     Mark("installationVerifiedMs");
                 }
+#if ZL_VERIFIED_UPDATE_GATE
+                // The native-only path does not depend on the bundled runtime.
+                target = Discover(runtime, false);
+#else
                 target = Discover(runtime);
+#endif
                 Mark("targetVerifiedMs");
                 if (installedAppId != null && !string.Equals(installedAppId, target.AppId, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("The installed animation target no longer matches the registered ChatGPT. Run the animation installer again.");
+                if (options.Plain || updating || target.Node == null) {
+                    PlainLaunch(options.Plain ? "plain-requested" : updating ? "update-in-progress" : "node-unavailable");
+                    return;
+                }
+                StartupOffer offer;
+                var decision = ReadStartupGate(out offer);
+                if (decision == GateDecision.Unavailable) { PlainLaunch("update-verifier-unavailable"); return; }
+                if (decision == GateDecision.Paused) {
+                    // Diagnostics never show a prompt or launch the app.
+                    if (options.Check) {
+                        if (!offer.Scene) { PlainLaunch("enhancement-paused"); return; }
+                    } else {
+                        var choice = StartupChoice.Plain;
+                        try { ui.Send(_ => choice = AskForUpdate(offer), null); }
+                        catch { /* Keep the non-updating default if the UI is unavailable. */ }
+                        if (choice == StartupChoice.Transferred) {
+                            Mark("updateCenterOpenedMs");
+                            return;
+                        }
+                        if (!offer.Scene || choice == StartupChoice.Plain) {
+                            PlainLaunch(offer.Scene ? "plain-requested" : "enhancement-paused");
+                            return;
+                        }
+                        // A different signed pause or another app may have arrived
+                        // while the user was deciding whether to update.
+                        StartupOffer latest;
+                        var current = ReadStartupGate(out latest);
+                        if (current == GateDecision.Unavailable) { PlainLaunch("update-verifier-unavailable"); return; }
+                        if (current == GateDecision.Paused && !latest.Scene) { PlainLaunch("enhancement-paused"); return; }
+                        target.Running = Running(target.Executable);
+                    }
+                }
                 if (options.Check) { target.NodeVersion = ProbeNode(target.Node); Mark("nodeCapabilityVerifiedMs"); }
                 lock (gate) timings["target"] = target.Record();
                 if (options.Check) return;
@@ -56,11 +103,22 @@ namespace ZLPreludeWindows {
                 // After a hand-off the runner is ended on purpose; its broken pipe is no error.
                 if (!handedOff) { failure = error.Message; resultCode = 1; }
             } finally {
+                if (sessionLease != null) sessionLease.Dispose();
                 if (target != null && target.IdentityHandle != null) target.IdentityHandle.Dispose();
                 RequestRelease(failure != null ? "failed" : "runner-ended");
                 ReleaseStartupLock();
                 if (!options.CoverTest) workerDone = true;
             }
+        }
+
+        void PlainLaunch(string reason) {
+            lock (gate) timings["plainLaunchReason"] = reason;
+            if (options.Check) throw new InvalidOperationException(reason == "enhancement-paused" ? SuspendedMessage :
+                reason == "update-verifier-unavailable" ? VerifierUnavailableMessage : "找不到 ChatGPT 自带的 Node，启动增强不可用。仍可通过 Windows 打开原版 ChatGPT。");
+            // No cover, debugging port, runner, material selection or queue writes.
+            ui.Send(_ => { RequestRelease(reason); ReleaseCoverNow(); }, null);
+            Activate(0);
+            Mark("ordinaryActivatedMs");
         }
 
         // One startup at a time per package. A second click while ChatGPT is still starting
@@ -96,11 +154,20 @@ namespace ZLPreludeWindows {
             try { if (current != null && !current.HasExited) current.Kill(); } catch (InvalidOperationException) { } catch (Win32Exception) { }
         }
 
-        // Settings, preview and the compatibility self-check start their Node tool directly
-        // (no PowerShell in between). The settings server and the browser window outlive
-        // this launcher; the self-check runs in its own console window.
+        // Settings and preview run their Node tools directly.
         void RunEditor(string runtime) {
-            if (options.Editor == "compat-check") { RunCompatCheck(runtime); return; }
+            if (options.Editor == "updates") { ShowUpdateCenter(runtime); return; }
+#if ZL_VERIFIED_UPDATE_GATE
+            // Settings and recovery must keep working even when the overlay is temporarily disabled.
+            if (options.Editor != "settings" && HasUpdateCache()) {
+                target = Discover(runtime, false);
+                if (target.Node == null) throw new InvalidOperationException("找不到 ChatGPT 自带的 Node，无法安全验证启动增强。可继续使用 Windows 原版入口。");
+                StartupOffer pause;
+                var decision = ReadStartupGate(out pause);
+                if (decision == GateDecision.Unavailable) throw new InvalidOperationException(VerifierUnavailableMessage);
+                if (decision == GateDecision.Paused && !pause.Scene) throw new InvalidOperationException(SuspendedMessage);
+            }
+#endif
             string script = SafePath(Path.Combine(options.Root, "extension\\run-windows.mjs"), true);
             string node = EditorNode(runtime);
             Mark("nodeCapabilityVerifiedMs");
@@ -110,65 +177,6 @@ namespace ZLPreludeWindows {
             info.EnvironmentVariables["NODE_COMPILE_CACHE"] = Path.Combine(runtime, "node-compile-cache");
             using (Process.Start(info)) { }
             Mark("editorStartedMs");
-        }
-
-        // The compatibility self-check. This launcher verifies ChatGPT (package, signature)
-        // and starts it WITHOUT the animation on a private loopback debugging port, confirms
-        // that port belongs to it, then hands only the read-only page inspection to
-        // tools\compat-check.mjs in its own console window. When that window closes it ends
-        // what is left of the ChatGPT it started (the tray process). It never touches a
-        // ChatGPT that was already running.
-        void RunCompatCheck(string runtime) {
-            string script = SafePath(Path.Combine(options.Root, "tools", "compat-check.mjs"), true);
-            string node = EditorNode(runtime);
-            if (target == null) target = Discover(runtime);
-            Mark("nodeCapabilityVerifiedMs");
-            lock (gate) timings["target"] = target.Record();
-            var arguments = new StringBuilder(Quote(script));
-            arguments.Append(" --version ").Append(Quote(target.Version));
-            arguments.Append(" --package ").Append(Quote(target.Package));
-            arguments.Append(" --executable ").Append(Quote(target.Executable));
-            int port = 0;
-            if (target.Running.Length > 0) arguments.Append(" --running");
-            else {
-                string problem = null;
-                try {
-                    port = FreePort();
-                    Activate(port);
-                    Mark("appActivatedMs");
-                    problem = "20 秒内没有出现只属于这次启动的调试端口。";
-                    long deadline = Now() + 20000;
-                    while (Now() < deadline && launchedProcess != null && !launchedProcess.HasExited) {
-                        try { if (Listeners(port, target.Executable).Length > 0) { problem = null; break; } }
-                        catch (InvalidOperationException error) { problem = error.Message; }
-                        Thread.Sleep(300);
-                    }
-                } catch (Exception error) { problem = error.Message; }
-                if (problem == null) arguments.Append(" --port ").Append(port);
-                else arguments.Append(" --launch-error ").Append(Quote(problem.Replace('"', '\'')));
-            }
-            var info = new ProcessStartInfo(node, arguments.ToString()) { UseShellExecute = false, CreateNoWindow = false, WorkingDirectory = options.Root };
-            info.EnvironmentVariables["NODE_COMPILE_CACHE"] = Path.Combine(runtime, "node-compile-cache");
-            info.EnvironmentVariables["ANIMATION_PAUSE_AT_EXIT"] = "1";
-            using (var check = Process.Start(info)) {
-                Mark("editorStartedMs");
-                check.WaitForExit();
-            }
-            if (port != 0) EndOwnLaunch();
-        }
-
-        // The self-check refused to start while ChatGPT was running, so every process of the
-        // verified executable is from its own launch. Give Browser.close a moment, then end
-        // the rest (ChatGPT keeps a tray process after its windows close).
-        void EndOwnLaunch() {
-            for (int i = 0; i < 20 && Running(target.Executable).Length > 0; i++) Thread.Sleep(200);
-            foreach (Process process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(target.Executable))) {
-                using (process) {
-                    try { if (string.Equals(Native.ImagePath(process.Id), target.Executable, StringComparison.OrdinalIgnoreCase)) process.Kill(); }
-                    catch (InvalidOperationException) { } catch (Win32Exception) { }
-                }
-            }
-            Mark("ownLaunchEndedMs");
         }
 
         static int FreePort() {
@@ -195,7 +203,7 @@ namespace ZLPreludeWindows {
                     return node;
                 } catch (InvalidOperationException) { } catch (IOException) { } catch (UnauthorizedAccessException) { } catch (Win32Exception) { }
             }
-            target = Discover(runtime);
+            if (target == null) target = Discover(runtime);
             ProbeNode(target.Node);
             return target.Node;
         }
@@ -397,6 +405,8 @@ namespace ZLPreludeWindows {
                         hello.Add("nativeCover", options.Cover); hello.Add("windowState", true);
                         // The host also pushes {"event":"revealed"} when the window is revealed.
                         hello.Add("revealEvents", true);
+                        hello.Add("updateNotice", true);
+                        hello.Add("updateCenter", true);
                         lock (runnerWriteGate) {
                             writer.WriteLine(Json.Write(hello));
                             runnerNonce = nonce; runnerWriter = writer;
@@ -434,6 +444,12 @@ namespace ZLPreludeWindows {
                                     bool holding = options.Cover && !releaseCover && !releaseRequested;
                                     if (holding) { Interlocked.Exchange(ref holdUntil, Now() + CoverHoldRenewMs); lock (gate) if (!timings.ContainsKey("coverHoldStartedMs")) timings["coverHoldStartedMs"] = Math.Round(clock.Elapsed.TotalMilliseconds, 3); }
                                     var held = new Dictionary<string, object>(); held.Add("held", holding); result = held;
+                                } else if (action == "update-center") {
+                                    if (!empty || request.Count != 6) throw new InvalidOperationException("Invalid update center request.");
+                                    result = new Dictionary<string, object> { { "accepted", OpenUpdatesFromSession() } };
+                                } else if (action == "update-notice") {
+                                    if (!empty) throw new InvalidOperationException("Invalid version notice.");
+                                    result = HandleUpdateNotice(request);
                                 } else if (action == "target-state") {
                                     if (!empty) throw new InvalidOperationException("Invalid window state request.");
                                     result = TargetState();

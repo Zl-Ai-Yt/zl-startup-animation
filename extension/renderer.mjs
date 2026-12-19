@@ -1,5 +1,5 @@
 // Runtime-only appearance layer. No writes to the installed application.
-export function installRenderer(payload, mount, createMediaHost, sceneDependencies = {}, createStartupGate) {
+export function installRenderer(payload, mount, createMediaHost, sceneDependencies = {}, createStartupGate, createClosingGate) {
   if (window.top !== window) return { installed: false, reason: 'child-frame' };
   if (window.__zlPreludeWindowsExtension) return { installed: true, alreadyActive: true };
   let frame = null,
@@ -19,6 +19,35 @@ export function installRenderer(payload, mount, createMediaHost, sceneDependenci
     startupWaitMs = 0,
     startupWaitReason = 'not-needed';
   let startupWaitDiagnostics = null;
+  let closingGate = null, closingWait = null, closingReleased = false;
+  function clearClosingWait() {
+    closingWait?.remove();
+    closingWait = null;
+  }
+  function skipOpening() {
+    const skip = frame?.contentWindow?.ZL_PRELUDE_WINDOWS_SKIP_OPENING;
+    if (phase !== 'playing' || !closingGate || typeof skip !== 'function') return false;
+    skip();
+    return true;
+  }
+  function showClosingWait() {
+    if (closingWait) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'zl-prelude-windows-closing-wait';
+    button.textContent = '正在等待 ChatGPT · Esc 跳过';
+    button.title = '点击或按 Esc 跳过本次动画';
+    Object.assign(button.style, {
+      position: 'fixed', zIndex: '2147483647', bottom: '9%', left: '50%', transform: 'translateX(-50%)',
+      padding: '9px 16px', borderRadius: '24px', border: '1px solid #ffffff40',
+      background: '#111622db', color: 'white', font: '13px/1.5 system-ui', cursor: 'pointer',
+      whiteSpace: 'nowrap'
+    });
+    button.style.setProperty('-webkit-app-region', 'no-drag');
+    button.addEventListener('click', skipOpening);
+    document.body.appendChild(keepPainted(button));
+    closingWait = button;
+  }
   // The native launcher reports when the ChatGPT window is really on screen (its page
   // reports "visible" while the window is still hidden). Without that signal the
   // original shell-ready gate applies.
@@ -100,13 +129,19 @@ export function installRenderer(payload, mount, createMediaHost, sceneDependenci
     } else completeWithoutReveal();
     return true;
   }
-  function armWatchdog() {
+  function stopWatchdog() {
     clearTimeout(watchdog);
-    watchdog = setTimeout(() => {
+    watchdog = 0;
+  }
+  function armWatchdog(limit = revealLimitMs) {
+    stopWatchdog();
+    const timer = setTimeout(() => {
+      if (watchdog !== timer || !frame || disposed) return;
       if (finishWithoutReveal()) return;
       phase = 'timeout';
       removeOverlay();
-    }, revealLimitMs);
+    }, limit);
+    watchdog = timer;
   }
   let windowRevealed = !startupSignal;
   const contourWorkers = new Set(),
@@ -312,6 +347,11 @@ export function installRenderer(payload, mount, createMediaHost, sceneDependenci
     }
   });
   function visibility() {
+    closingGate?.reset();
+    if (closingReleased && phase === 'playing') {
+      if (document.hidden) stopWatchdog();
+      else armWatchdog(5000);
+    }
     if (backgroundPlayer?.dataset.motionKind === 'scene') {
       if (document.hidden) mediaHost.pause(backgroundPlayer, 'visibility');
       else mediaHost.play(backgroundPlayer, 'visibility');
@@ -328,12 +368,15 @@ export function installRenderer(payload, mount, createMediaHost, sceneDependenci
   }
   document.addEventListener('visibilitychange', visibility);
   function removeOverlay() {
+    clearClosingWait();
+    closingGate = null;
+    closingReleased = false;
     skipStartupWait = null;
     cleanupStartupUI?.();
     cleanupStartupUI = null;
     cancelStartupWait?.();
     cancelStartupWait = null;
-    clearTimeout(watchdog);
+    stopWatchdog();
     observer?.disconnect();
     observer = null;
     startupCover?.remove();
@@ -372,6 +415,7 @@ export function installRenderer(payload, mount, createMediaHost, sceneDependenci
     window.removeEventListener('keydown', keyboard, true);
     document.removeEventListener('visibilitychange', visibility);
     delete window.__zlPreludeWindowsExtension;
+    try { window.dispatchEvent(new Event('zl-prelude-windows-appearance-disposed')); } catch {}
   }
   function background(data) {
     if (data.clear && managed) {
@@ -534,6 +578,7 @@ export function installRenderer(payload, mount, createMediaHost, sceneDependenci
       ? () => {
           if (frame !== current || disposed) return;
           startupSkipped = true;
+          closingGate = null;
           phase = 'skipping';
           if (current.contentWindow) current.contentWindow.ZL_PRELUDE_WINDOWS_APPLY_ONLY = true;
           cancelStartupWait?.();
@@ -601,6 +646,26 @@ export function installRenderer(payload, mount, createMediaHost, sceneDependenci
           win.ZL_PRELUDE_WINDOWS_SETTINGS = payload.sharedSettings;
           win.ZL_PRELUDE_WINDOWS_APPLY_ONLY = !!(payload.applyOnly || startupSkipped) && !settings;
           win.ZL_PRELUDE_WINDOWS_MEDIA_HOST = mediaHost;
+          if (waiting && !startupSkipped) {
+            // Only the installed opening gets this bridge. Observe the parent document
+            // synchronously, never an iframe, a media-ready event or the worker clock.
+            const gate = createClosingGate({ shellReadySelector: payload.app?.shellReadySelector });
+            closingGate = gate;
+            win.ZL_PRELUDE_WINDOWS_TRY_CLOSE = boundary => {
+              if (disposed || frame !== current || closingGate !== gate || phase !== 'playing') return false;
+              const stable = gate.sample(boundary);
+              if (!boundary) return false;
+              if (!stable) {
+                showClosingWait();
+                return false;
+              }
+              clearClosingWait();
+              closingGate = null;
+              closingReleased = true;
+              armWatchdog(5000);
+              return true;
+            };
+          }
           if (payload.workerSource && typeof window.Worker === 'function') {
             win.ZL_PRELUDE_WINDOWS_CREATE_CONTOUR_WORKER = () => {
               if (frame !== current || disposed) throw new Error('The animation frame has closed.');
@@ -731,7 +796,10 @@ export function installRenderer(payload, mount, createMediaHost, sceneDependenci
     if (data.action === 'ready') {
       ready = true;
       phase = 'playing';
-      if (startupSignal) armWatchdog();
+      // Asset readiness is not UI readiness. Retire the load watchdog immediately,
+      // before even the first animation frame can be delayed by a busy application.
+      if (closingGate) stopWatchdog();
+      else if (startupSignal) armWatchdog();
       frame.style.background = 'transparent';
     }
     if (data.action === 'complete') {
@@ -746,7 +814,9 @@ export function installRenderer(payload, mount, createMediaHost, sceneDependenci
     }
     if (data.action === 'settings-open') {
       phase = 'settings';
-      clearTimeout(watchdog);
+      clearClosingWait();
+      closingGate = null;
+      stopWatchdog();
     }
     if (data.action === 'settings-close') {
       phase = 'playing';
@@ -755,6 +825,11 @@ export function installRenderer(payload, mount, createMediaHost, sceneDependenci
     if (data.action === 'restore') dispose();
   }
   function keyboard(event) {
+    if (event.key === 'Escape' && !skipStartupWait && skipOpening()) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (event.key === 'Escape' && skipStartupWait) {
       event.preventDefault();
       event.stopPropagation();

@@ -15,3 +15,42 @@
 /README.md text eol=lf
 /README.en.md text eol=lf
 /licenses/*.txt -text
+
+# Preserve the reviewed v1.1.0 source line endings across checkouts.
+/BUILD.md text eol=lf
+/CHANGELOG.md text eol=lf
+/extension/app-profile.json text eol=lf
+/extension/host/Activation.cs text eol=crlf
+/extension/host/AppProfile.cs text eol=lf
+/extension/host/BrandMark.cs text eol=crlf
+/extension/host/CoverWindow.cs text eol=crlf
+/extension/host/HostContext.Cover.cs text eol=crlf
+/extension/host/HostContext.Diagnostics.cs text eol=lf
+/extension/host/HostContext.Launch.cs text eol=lf
+/extension/host/HostContext.Target.cs text eol=lf
+/extension/host/HostContext.UpdatePrompt.cs text eol=lf
+/extension/host/HostContext.Updates.cs text eol=lf
+/extension/host/HostContext.cs text eol=lf
+/extension/host/Json.cs text eol=crlf
+/extension/host/LaunchMessages.cs text eol=lf
+/extension/host/LaunchPlacement.cs text eol=lf
+/extension/host/Model.cs text eol=crlf
+/extension/host/Native.cs text eol=crlf
+/extension/host/Program.cs text eol=lf
+/extension/host/WindowSampler.cs text eol=crlf
+/extension/native-wallpaper/bitmap.h text eol=lf
+/extension/native-wallpaper/capture.cpp text eol=lf
+/extension/native-wallpaper/capture.rc text eol=lf
+/extension/native-wallpaper/frame-signal.h text eol=lf
+/extension/native-wallpaper/gpu-scale.h text eol=lf
+/extension/native-wallpaper/png.h text eol=lf
+/extension/native-wallpaper/scene-window.h text eol=lf
+/extension/update/transaction-win.ps1 text eol=lf
+/extension/wallpaper.css text eol=lf
+/product-version.json text eol=lf
+/style.css text eol=lf
+/tools/install-animation.ps1 text eol=lf
+/tools/library-settings.css text eol=lf
+/tools/library-settings.html text eol=lf
+/tools/scene-preview.html text eol=lf
+/tools/shortcut-icons.psm1 text eol=lf

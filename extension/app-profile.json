@@ -15,8 +15,7 @@
     "path": "/index.html",
     "excludeRoutes": "avatar|quick.chat|detached|mini|popover|notification",
     "shellReadySelector": "[data-app-shell-frame]",
-    "startupSwap": true,
-    "skinHooks": ["#root", "[data-app-shell-frame]", "[data-app-shell-page-surface='true']", ".app-shell-left-panel", "[data-app-shell-main-surface]"]
+    "startupSwap": true
   },
   "mediaUrlPrefix": "app://fs/@fs/"
 }

@@ -47,7 +47,7 @@ namespace ZLPreludeWindows {
         }
 
         // Package identity, executable, product name, signer and Node path come from app-profile.json.
-        Target Discover(string runtime) {
+        Target Discover(string runtime, bool requireNode = true) {
             var targets = new List<Target>();
             foreach (string package in Native.Packages(profile.PackageFamily)) {
                 string root = SafePath(Native.PackagePath(package), true);
@@ -75,7 +75,9 @@ namespace ZLPreludeWindows {
             try {
                 if (SignatureCached(runtime, selected)) Mark("signatureCachedMs");
                 else { Native.VerifySignature(selected.Executable, profile.Signer); Mark("signatureVerifiedMs"); CacheSignature(runtime, selected); }
-                selected.Node = SafePath(Path.Combine(Path.GetDirectoryName(selected.Executable), profile.NodeRelativePath), true);
+                var node = SafePath(Path.Combine(Path.GetDirectoryName(selected.Executable), profile.NodeRelativePath), requireNode);
+                if (File.Exists(node)) selected.Node = node;
+                else if (requireNode) throw new FileNotFoundException("The installed ChatGPT does not have the required bundled Node.");
                 selected.Running = Running(selected.Executable);
                 Mark("runningCheckedMs");
                 return selected;

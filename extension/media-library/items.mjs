@@ -2,6 +2,7 @@
 // Part of the library store: createLibraryStore (media-library.mjs) builds the store from
 // these parts in order. The functions are the store's own, moved here unchanged; a part sees
 // the earlier parts' names through `store`.
+import { requireSceneAccess } from '../update/guards.mjs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { SCENE_PKG_MIME } from '../scene-package.mjs';
@@ -67,6 +68,7 @@ export function createLibraryItems(store) {
     if (typeof id !== 'string' || !ID.test(id)) fail('素材不存在。', 404, 'MEDIA_NOT_FOUND');
     const item = s?.items.find(i => i.id === id);
     if (!item || item.kind !== 'scene') fail('只有动态场景有场景选项。', 404, 'MEDIA_NOT_FOUND');
+    requireSceneAccess(store.root);
     return item;
   }
   async function itemInteractions(item, base) {

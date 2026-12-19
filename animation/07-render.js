@@ -39,6 +39,9 @@ function createDrawing(services) {
     const seconds = duration / 1000,
       at = s => Math.min(1, Math.max(0, s / seconds)),
       options = { duration, fill: 'both' };
+    // Fractional iterations stop at 5919 ms without rescaling keyframes. Unlike
+    // negative endDelay this remains eligible for Chromium compositor playback.
+    if (closingLocked) options.iterations = (collapseStart * 1000 - 1) / duration;
     const ramp = (start, length) => [
       { offset: 0, opacity: 0 },
       { offset: at(start), opacity: 0, easing: transitionEase },
@@ -120,23 +123,38 @@ function createDrawing(services) {
     }
     services.closing.phaseComposited = true;
   }
-  function syncClosingAnimations(t, running, clockTime = performance.now()) {
-    for (const animation of [...closingAnimations, ...contourAnimations, ...phaseAnimations]) {
+  // A compositor animation continues even when JS is stalled. Keep the three
+  // shutter tracks paused from the first schedule, including the planned worker start.
+  let closingLocked = typeof window.ZL_PRELUDE_WINDOWS_TRY_CLOSE === 'function';
+  function syncClosingAnimations(t, running, clockTime = performance.now(), release = false) {
+    if (release) closingLocked = false;
+    const tracks = [...closingAnimations, ...contourAnimations, ...phaseAnimations];
+    for (const animation of tracks) {
+      if (release && animation.effect?.getTiming?.().iterations < 1)
+        animation.effect.updateTiming({ iterations: 1 });
       animation.pause();
       if (animation.playbackRate !== services.setup.timeScale) animation.playbackRate = services.setup.timeScale;
       animation.currentTime = t;
-      if (running) {
+      if (running && !(closingLocked && closingAnimations.includes(animation))) {
         animation.play();
-        animation.startTime = clockTime - t / services.setup.timeScale;
+        if (!release) animation.startTime = clockTime - t / services.setup.timeScale;
       }
+    }
+    if (release) {
+      // Layout checks, prompt removal and track preparation may all cost time.
+      // Anchor every clock together NOW, never backdate to the incoming rAF timestamp.
+      clockTime = performance.now();
+      const origin = clockTime - t / services.setup.timeScale;
+      for (const animation of tracks) animation.startTime = origin;
     }
     syncContourTimeline(t, running, clockTime);
     if (services.motion.mediaNode && !services.motion.mediaHandedOff && !services.setup.completed) {
       // Arm the soundtrack on the same clock as the compositor, including quick
       // mode. The player can open its volume even if the opening misses this tick.
       const cue = performance.timeOrigin + clockTime + (collapseStart * 1000 - t) / services.setup.timeScale;
-      mediaHost.audible(services.motion.mediaNode, running ? cue : false);
+      mediaHost.audible(services.motion.mediaNode, running && !closingLocked ? cue : false);
     }
+    return clockTime;
   }
   // The compositor rasterizes an animated layer once its animation runs there, not before.
   // Started by play(), the opening's ~90 animations (HUD glyphs, shade, HUD, subtitle,
@@ -161,6 +179,7 @@ function createDrawing(services) {
     layersStaged = true;
     const parked = performance.now() + 3600000;
     for (const animation of [...closingAnimations, ...contourAnimations, ...phaseAnimations]) {
+      if (closingLocked && closingAnimations.includes(animation)) continue;
       if (animation.playbackRate !== services.setup.timeScale) animation.playbackRate = services.setup.timeScale;
       animation.play();
       animation.startTime = parked;
@@ -248,6 +267,9 @@ function createDrawing(services) {
     }
   }
   return {
+    get closingLocked() {
+      return closingLocked;
+    },
     createPhaseAnimations,
     syncClosingAnimations,
     stageCompositorLayers,

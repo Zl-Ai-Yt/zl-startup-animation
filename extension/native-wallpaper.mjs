@@ -1,3 +1,4 @@
+import { requireSceneAccess } from './update/guards.mjs';
 import { validRenderSize } from '../shared/limits.mjs';
 import { spawn } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
@@ -73,6 +74,7 @@ export async function openNativeScene({
   info,
   signal
 }) {
+  requireSceneAccess(root);
   if (!validRenderSize(width, height)) throw Error('原版场景输出尺寸无效。');
   signal?.throwIfAborted();
   const copied = join(codeRoot, 'Windows', 'wallpaper-engine', 'wallpaper64.exe');
@@ -234,6 +236,7 @@ export async function openNativeScene({
     signal?.throwIfAborted();
     const installed = await installedEngine;
     signal?.throwIfAborted();
+    requireSceneAccess(root);
     const installedPath = installed ? join(installed.root, 'wallpaper64.exe') : copied;
     // The interactions' pointer goes to the engine through one resident `capture.exe --control`
     // (see native-pointer.mjs); the engine's own control client stays as the fallback.

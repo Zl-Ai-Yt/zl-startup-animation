@@ -164,7 +164,7 @@ function createModel(services) {
   }
   function lockControls() {
     for (const node of document.querySelectorAll('button,input,select'))
-      if (node.id !== 'cancel-import' && node.id !== 'scene-audio')
+      if (node.id !== 'cancel-import' && node.id !== 'scene-audio' && !node.id?.startsWith('updates-'))
         node.disabled = (node.id !== 'reload' && !state) || busy || saving;
     $('cancel-import').disabled = !busy || !importController || importController.signal.aborted;
     services.properties.updateOptionStates();

@@ -3,11 +3,12 @@
 // Part of the library store: createLibraryStore (media-library.mjs) builds the store from
 // these parts in order. The functions are the store's own, moved here unchanged; a part sees
 // the earlier parts' names through `store`.
+import { requireSceneAccess, sceneRestricted } from '../update/guards.mjs';
 import { readFile, open, stat, readdir, copyFile } from 'node:fs/promises';
 import { constants, createReadStream } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
-import { validateScenePlayback, DEFAULT_SCENE_PLAYBACK } from '../settings-file.mjs';
+import { validateSettings, validateScenePlayback, DEFAULT_SCENE_PLAYBACK } from '../settings-file.mjs';
 import { SCENE_PKG_MIME, SCENE_PORTABLE_MIME, writeSceneZip } from '../scene-package.mjs';
 import { checkAbort, crc32, decodePng } from '../scene-assets.mjs';
 import { isCompatScene, scenePosterAsset, sceneStats } from '../scene-compat-package.mjs';
@@ -130,10 +131,39 @@ export function createLibrarySelection(store) {
       await handle.close();
     }
   }
+  // A paused scene is not a broken item. No original, package manifest,
+  // native cache or engine is touched, even if the old scene has vanished.
+  async function pausedScene(s, item) {
+    const base = join(directory, 'items', item.id);
+    const fallback = { restricted: true, media: null, error: '互动场景已暂停，请打开更新中心。' };
+    try {
+      const metadata = join(base, 'prepared.json'), poster = join(base, 'poster');
+      await safe(metadata);
+      if ((await stat(metadata)).size > 8 * 1024 * 1024) throw new Error();
+      const data = await readJson(metadata);
+      if (!Object.hasOwn(POSTER_EXT, data.posterMime) || !Number.isSafeInteger(data.posterBytes) ||
+          data.posterBytes < 1 || data.posterBytes > 32 * 1024 * 1024 || !data.posterSha256) throw new Error();
+      await safe(poster);
+      const info = await stat(poster);
+      if (!info.isFile() || info.size !== data.posterBytes) throw new Error();
+      const bytes = await readFile(poster);
+      if (bytes.length !== info.size || createHash('sha256').update(bytes).digest('hex') !== data.posterSha256)
+        throw new Error();
+      const images = validateSettings({
+        artwork: `data:${data.posterMime};base64,${bytes.toString('base64')}`,
+        contours: data.contours, contourWeights: data.contourWeights, backgroundFit: s.backgroundFit,
+        wallpaperStrength: s.wallpaperStrength, artworkSubtitle: s.artworkSubtitle, introSpeed: s.introSpeed ?? 1
+      });
+      return { ...fallback, images };
+    } catch {
+      return { ...fallback, blank: true, images: {} };
+    }
+  }
   const transientCodes = new Set(['ENOENT', 'EBUSY', 'EPERM', 'EACCES', 'EMFILE', 'ENFILE', 'EIO', 'ETIMEDOUT']);
   async function material(s, id, assetReferences, failures, remember) {
     const item = s?.items.find(i => i.id === id);
     if (!item) return { blank: true, images: {}, media: null };
+    if (item.kind === 'scene' && sceneRestricted(store.root)) return pausedScene(s, item);
     try {
       if (item.needsRecheck) throw new Error('请先重新检查素材。');
       const { base, path, posterPath, data, posterInfo, record } = await readMaterialInfo(
@@ -214,6 +244,7 @@ export function createLibrarySelection(store) {
         item
       };
     } catch (error) {
+      if (error.code === 'UPDATE_REQUIRED') return pausedScene(s, item);
       if (error instanceof PendingPackageCheck) throw error;
       const temporary = transientCodes.has(error.code);
       return {
@@ -326,6 +357,7 @@ export function createLibrarySelection(store) {
         if (changed) s.revision++;
       }
       const base = { ...selected, selectionId: chosen ?? null, revision: s.revision, mode: s.mode };
+      if (selected.restricted) return base; // Keep the original queue and take no lease.
       if (!write || s.mode === 'fixed' || id !== undefined || selected.blank) {
         if (write && changed) {
           s.remaining = queue;
@@ -354,6 +386,9 @@ export function createLibrarySelection(store) {
       return locked(async () => {
         const s = await read();
         if (!s || s.revision !== selection.revision || s.lease?.token !== selection.lease) return false;
+        // An emergency can arrive between preparation and the first frame.
+        // Release only our lease, without consuming the newly restricted scene.
+        if (commit && selection.item?.kind === 'scene' && sceneRestricted(store.root)) commit = false;
         if (commit) {
           s.remaining = s.remaining.filter(id => id !== selection.selectionId);
           s.lastId = selection.selectionId;
@@ -378,6 +413,7 @@ export function createLibrarySelection(store) {
     let path = join(base, 'original' + MIME.get(item.mime));
     let properties;
     if (item.kind === 'scene') {
+      requireSceneAccess(store.root);
       if (s.scenePlayback?.sceneScripts === false)
         fail('原版窗口会运行作者脚本。请先在播放设置中允许场景脚本并保存。', 403, 'NATIVE_WINDOW_SCRIPTS_DISABLED');
       if (item.mime !== SCENE_PKG_MIME) {
@@ -426,6 +462,7 @@ export function createLibrarySelection(store) {
     if (s.mode === 'fixed' && id !== s.fixedId && !allowBrowse)
       fail('固定模式已阻止其它素材。', 403, 'FIXED_MEDIA_PRIVATE');
     const base = join(directory, 'items', id);
+    if (item.kind === 'scene' && !['poster', 'thumbnail'].includes(part)) requireSceneAccess(store.root);
     let name = 'original' + MIME.get(item.mime),
       mime = item.mime;
     if (part === 'scene-cover') {
@@ -473,6 +510,7 @@ export function createLibrarySelection(store) {
     if (!item || item.kind !== 'scene') fail('请选择互动场景。', 404, 'MEDIA_NOT_FOUND');
     if (state.mode === 'fixed' && id !== state.fixedId && !allowBrowse)
       fail('固定模式已阻止其它素材。', 403, 'FIXED_MEDIA_PRIVATE');
+    requireSceneAccess(store.root);
     const base = join(directory, 'items', id),
       result = await sceneRecord(base, { verify: true, signal, item }),
       entries = new Map();
@@ -536,12 +574,13 @@ export function createLibrarySelection(store) {
     return writeSceneZip(entries, { signal });
   }
   // 手动复检同时核对原件、封面和相关资源。大文件分块读取，不占用素材库写锁。
-  async function digest(path) {
+  async function digest(path, signal) {
     const hash = createHash('sha256');
-    for await (const chunk of createReadStream(path, { highWaterMark: 1024 * 1024 })) hash.update(chunk);
+    for await (const chunk of createReadStream(path, { highWaterMark: 1024 * 1024, signal })) hash.update(chunk);
     return hash.digest('hex');
   }
-  async function verifyFiles(item, posterDigest, files, restoring = false) {
+  async function verifyFiles(item, posterDigest, files, restoring = false, { reuse = false, signal } = {}) {
+    if (item.kind === 'scene') requireSceneAccess(store.root);
     const base = join(directory, 'items', item.id),
       source = join(base, 'original' + MIME.get(item.mime)),
       poster = join(base, 'poster'),
@@ -556,37 +595,55 @@ export function createLibrarySelection(store) {
     await track(prepared);
     const data = await readJson(prepared);
     checkSizes(item, await track(source), data, await track(poster));
+    // 重复导入仅核验已发布的快照，不覆盖用户调整过的选项或触发手动复检的回退逻辑。
+    if (reuse) {
+      // 复用设置页相同的线稿校验；封面另行逐块核对摘要，不在内存展开大图的 base64。
+      validateSettings({
+        artwork: 'data:image/png;base64,AA==',
+        contours: data.contours,
+        contourWeights: data.contourWeights
+      });
+      if (data.sceneSourceSha256 !== undefined && data.sceneSourceSha256 !== item.sha256) return false;
+      posterDigest = data.posterSha256;
+    }
     if (posterDigest === null) return false;
     // 设置页用浏览器实际解码，服务端分块核对同一封面。无页面时可直接校验常规 PNG。
     if (posterDigest === undefined && data.posterMime !== 'image/png' && !(restoring && data.posterSha256))
       fail('请在设置页重新检查封面。', 409, 'POSTER_DECODE_REQUIRED');
-    const hash = await digest(poster);
+    const hash = await digest(poster, signal);
     if (data.posterSha256 !== undefined && data.posterSha256 !== hash) return false;
     if (posterDigest !== undefined) {
       if (hash !== posterDigest) return false;
     } else if (data.posterMime === 'image/png') await decodePng(await readFile(poster));
-    if (!item.sha256 || (await digest(source)) !== item.sha256) return false;
+    if (!item.sha256 || (await digest(source, signal)) !== item.sha256) return false;
     if (item.kind !== 'scene') return true;
     await track(join(base, 'scene', 'manifest.json'));
-    const { manifest: scene, assets } = await sceneRecord(base, { item });
+    if (reuse && item.propertyFile) await track(store.propertyPath(base, item));
+    const { manifest: scene, assets } = await sceneRecord(base, { item, signal });
     for (const [index, asset] of assets.entries()) {
       await track(asset.path);
-      if ((await digest(asset.path)) !== scene.assets[index].sha256) return false;
+      if ((await digest(asset.path, signal)) !== scene.assets[index].sha256) return false;
     }
     if (item.mime === SCENE_PKG_MIME) {
       if (scene.rendererProfile === nativeProfile && scene.source.sha256 !== item.sha256) return false;
-      await inspectNativeFile(source, false);
+      await inspectNativeFile(source, false, signal);
     } else if (scene.rendererProfile === nativeProfile) {
       const native = join(base, 'scene', 'native.pkg');
       const info = await track(native);
       if (data.nativePkgBytes !== undefined && info.size !== data.nativePkgBytes) return false;
       if (data.nativePkgSha256 !== undefined && data.nativePkgSha256 !== scene.source.sha256) return false;
-      if ((await digest(native)) !== scene.source.sha256) return false;
-      await inspectNativeFile(native, false);
+      if ((await digest(native, signal)) !== scene.source.sha256) return false;
+      await inspectNativeFile(native, false, signal);
     } else if (isCompatScene(scene)) {
-      const native = await recoverStoredScene(base, source);
-      await track(native);
-      await inspectNativeFile(native, false);
+      // 导入查重是只读检查。旧包没有还原缓存时交由正常播放按需重建。
+      const native = reuse ? join(base, 'native-cache', 'restored', 'scene.pkg') : await recoverStoredScene(base, source);
+      try {
+        await track(native);
+      } catch (error) {
+        if (reuse && error.code === 'ENOENT') return true;
+        throw error;
+      }
+      await inspectNativeFile(native, false, signal);
     }
     return true;
   }
@@ -600,7 +657,7 @@ export function createLibrarySelection(store) {
     try {
       valid = await verifyFiles(snapshot, posterDigest, files);
     } catch (error) {
-      if (error.code === 'POSTER_DECODE_REQUIRED') throw error;
+      if (error.code === 'POSTER_DECODE_REQUIRED' || error.code === 'UPDATE_REQUIRED') throw error;
       temporary = transientCodes.has(error.code);
     }
 
@@ -650,6 +707,7 @@ export function createLibrarySelection(store) {
           restored = true;
         }
       }
+      if (item.kind === 'scene') requireSceneAccess(store.root);
       if (valid) {
         if (!item.unavailable && !item.needsRecheck) return { available: true };
         delete item.unavailable;
@@ -668,5 +726,15 @@ export function createLibrarySelection(store) {
       return { available: valid };
     });
   }
-  return { recheckItem, nativePoster, material, nextQueue, prepareSelection, nativeWindowItem, getAsset, exportScene };
+  return {
+    verifyFiles,
+    recheckItem,
+    nativePoster,
+    material,
+    nextQueue,
+    prepareSelection,
+    nativeWindowItem,
+    getAsset,
+    exportScene
+  };
 }

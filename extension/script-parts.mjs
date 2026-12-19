@@ -31,7 +31,8 @@ export const scriptParts = Object.freeze({
       '07-scene-options.js',
       '08-interactions.js',
       '09-options-window.js',
-      '10-page.js'
+      '10-page.js',
+      '11-updates.js'
     ].map(name => 'tools/library-settings/' + name)
   )
 });
@@ -48,7 +49,8 @@ const settings = [
   'properties',
   'effects',
   'dialog',
-  'page'
+  'page',
+  'updates'
 ];
 
 const services = Object.freeze({ 'animation.js': opening, 'tools/library-settings.js': settings });

@@ -56,16 +56,22 @@ export function createSceneJobs({ library, token, getOrigin, browseToken }) {
         : {})
     };
   }
+  // 复用时素材 ID 和本次上传 ID 不同。随后的取消和回收只能操作后者。
+  function completeJob(job, item, state) {
+    const reused = item.id !== job.uploadId;
+    job.result = { item, reused, state, browseToken: browseToken(state.revision) };
+    job.status = 'completed';
+    job.progress = { stage: 'completed', label: reused ? '已复用素材库中的场景' : '场景导入已完成' };
+    job.prepared = undefined;
+    job.error = undefined;
+  }
   async function discardJob(job) {
     try {
       const result = await library.discardUpload(job.uploadId);
       if (result.committed) {
         const state = await library.getState({ includeItems: true }),
-          item = state.items.find(item => item.id === job.uploadId);
-        job.result = { item, state, browseToken: browseToken(state.revision) };
-        job.status = 'completed';
-        job.prepared = undefined;
-        job.error = undefined;
+          item = state.items.find(item => item.id === (result.itemId ?? job.uploadId));
+        if (item) completeJob(job, item, state);
       }
     } catch (error) {
       job.error = { error: '未完成素材未能归集，请重新打开设置页重试。', code: 'CLEANUP_PENDING' };
@@ -134,7 +140,8 @@ export function createSceneJobs({ library, token, getOrigin, browseToken }) {
     sceneJobs.set(job.id, job);
     job.operation = (async () => {
       try {
-        job.prepared = await library.prepareScene(input.id, {
+        const prepared = await library.prepareScene(input.id, {
+          allowReuse: true,
           project: input.project,
           signal: job.controller.signal,
           onInteractions: report => {
@@ -144,11 +151,17 @@ export function createSceneJobs({ library, token, getOrigin, browseToken }) {
             job.progress = sceneProgress(value);
           }
         });
-        if (job.controller.signal.aborted) {
+        if (prepared.reused) {
+          // 已核验并回收临时上传，无需再次启动原版引擎、下载首帧或提交线稿。
+          job.interactionReport = prepared.interactionReport ?? job.interactionReport;
+          completeJob(job, prepared.item, await library.getState());
+        } else if (job.controller.signal.aborted) {
           await discardJob(job);
           if (job.status !== 'completed') job.status = 'cancelled';
-          job.prepared = undefined;
-        } else job.status = 'awaiting-cover';
+        } else {
+          job.prepared = prepared;
+          job.status = 'awaiting-cover';
+        }
       } catch (error) {
         job.error = publicError(error);
         job.status = job.controller.signal.aborted ? 'cancelled' : 'failed';
@@ -174,12 +187,8 @@ export function createSceneJobs({ library, token, getOrigin, browseToken }) {
     job.progress = { stage: 'committing', label: '正在保存场景与增强线稿' };
     job.operation = (async () => {
       try {
-        const item = await library.finishImport(job.uploadId, input.prepared),
-          state = await library.getState();
-        job.result = { item, state, browseToken: browseToken(state.revision) };
-        job.status = 'completed';
-        job.progress = { stage: 'completed', label: '场景导入已完成' };
-        job.prepared = undefined;
+        const item = await library.finishImport(job.uploadId, input.prepared);
+        completeJob(job, item, await library.getState());
       } catch (error) {
         job.error = publicError(error);
         job.status = 'failed';
@@ -220,6 +229,9 @@ export function createSceneJobs({ library, token, getOrigin, browseToken }) {
       return false;
     },
     expire,
+    get busy() {
+      return [...sceneJobs.values()].some(job => ['preparing', 'awaiting-cover', 'committing'].includes(job.status));
+    },
     get closing() {
       return closing;
     }

@@ -1,6 +1,6 @@
 # Third-party components and license notices
 
-[简体中文](THIRD_PARTY_NOTICES.md) · **English**　|　[ZL-Prelude-Windows v1.0.0](README.en.md)
+[简体中文](THIRD_PARTY_NOTICES.md) · **English**　|　[ZL-Prelude-Windows](README.en.md)
 
 The [personal license](LICENSE) applies only to the project's own work that the rights holder can license. Third-party components are licensed by their respective rights holders. These notices accompany the source and Windows distribution. The project's restrictions do not limit rights granted by the separate third-party licenses.
 

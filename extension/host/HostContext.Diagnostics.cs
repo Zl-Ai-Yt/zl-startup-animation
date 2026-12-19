@@ -122,12 +122,35 @@ namespace ZLPreludeWindows {
                 if (!rejected) throw new Exception("An unsafe app profile was accepted: " + bad[1]);
             }
             var editor = Options.Parse(new[] { "--settings" });
-            if (editor.Editor != "settings" || editor.Cover || Options.Parse(new[] { "--compat-check" }).Editor != "compat-check") throw new Exception("Editor option regression.");
-            foreach (string[] conflict in new[] { new[] { "--settings", "--preview" }, new[] { "--preview", "--installed-entry" }, new[] { "--compat-check", "--check-only" } }) {
+            if (editor.Editor != "settings" || editor.Cover || Options.Parse(new[] { "--preview" }).Editor != "preview") throw new Exception("Editor option regression.");
+            foreach (string[] conflict in new[] { new[] { "--settings", "--preview" }, new[] { "--preview", "--installed-entry" }, new[] { "--settings", "--check-only" } }) {
                 rejected = false;
                 try { Options.Parse(conflict); } catch (ArgumentException) { rejected = true; }
                 if (!rejected) throw new Exception("Conflicting options were accepted: " + string.Join(" ", conflict));
             }
+            var center = Options.Parse(new[] { "--updates" });
+            var plain = Options.Parse(new[] { "--plain" });
+            if (center.Editor != "updates" || center.Cover || !plain.Plain || plain.Cover) throw new Exception("Update option regression.");
+            foreach (string[] badMode in new[] { new[] { "--plain", "--updates" }, new[] { "--plain", "--installed-entry" },
+                    new[] { "--plain", "--self-test" }, new[] { "--updates", "--check-only" }, new[] { "--mandatory-download" } }) {
+                rejected = false;
+                try { Options.Parse(badMode); } catch (ArgumentException) { rejected = true; }
+                if (!rejected) throw new Exception("Conflicting update modes.");
+            }
+            string offerId = new string('a', 64);
+            var pause = StartupOffer.Parse("ZL4:enhancement:1.1.1:" + offerId);
+            if (pause == null || pause.Scene || pause.Id != offerId || pause.Version != "1.1.1" ||
+                !StartupOffer.Parse("ZL4:scene").Scene || StartupOffer.Parse("ZL4:enhancement").Id != null)
+                throw new Exception("Signed pause framing regression.");
+            foreach (string malformed in new[] { "ZL4:normal", "ZL4:enhancement:1.1.0:", "ZL4:scene:1.1.0:" + offerId + "\n",
+                "ZL4:scene:01.1.0:" + offerId, "ZL4:enhancement:1.1.1:" + offerId + ":extra", "ZL4:enhancement:1.1.1:https://invalid" })
+                if (StartupOffer.Parse(malformed) != null) throw new Exception("Malformed update offer was accepted.");
+            if (ClassifyGate("ZL4:normal", out pause) != GateDecision.Normal || pause != null ||
+                ClassifyGate("ZL4:scene", out pause) != GateDecision.Paused || pause == null || !pause.Scene)
+                throw new Exception("Gate frame classification regression.");
+            foreach (string invalidGate in new[] { null, "", "ZL4:normal\n", "ZL4:no", "ZL3:normal", "ZL4:enhancement:" })
+                if (ClassifyGate(invalidGate, out pause) != GateDecision.Unavailable || pause != null)
+                    throw new Exception("A missing or invalid gate result cannot authorize enhancement.");
             Mark("selfTestPassedMs");
         }
     }

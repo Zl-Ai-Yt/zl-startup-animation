@@ -88,7 +88,7 @@ namespace ZLPreludeWindows {
 
         internal HostContext(Options options) {
             this.options = options;
-            timings["schema"] = 1; timings["product"] = "ZL-Prelude-Windows"; timings["productVersion"] = "1.0.0"; timings["launcher"] = "native"; timings["packageRoot"] = options.Root;
+            timings["schema"] = 1; timings["product"] = "ZL-Prelude-Windows"; timings["productVersion"] = "1.1.0"; timings["launcher"] = "native"; timings["packageRoot"] = options.Root;
             ui = new WindowsFormsSynchronizationContext();
             SynchronizationContext.SetSynchronizationContext(ui);
             windowEvents = OnWindowEvent;
@@ -147,6 +147,7 @@ namespace ZLPreludeWindows {
                 if (window != IntPtr.Zero) RecordWindowBounds(window);
             }
             if (!workerDone) return;
+            CloseUpdateNotice();
             monitor.Stop(); monitor.Dispose();
             if (cover != null) { cover.Close(); cover = null; }
             Unhook();
