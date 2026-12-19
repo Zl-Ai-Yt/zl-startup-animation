@@ -3,12 +3,22 @@ function createControls(services) {
   const { $, rotationLabels, status, clearPrivateViews, closePreviews, syncDraft } = services.model;
   const { syncRange, syncSegments, updateDirty, render, loadGrid } = services.library;
   const { importFiles } = services.imports;
+  function clearLists() {
+    // Only keep the unsaved fixed card, not the rest of the browsed library.
+    const { draft, state, items, browseToken } = services.model;
+    const selected = draft.fixedId !== state.fixedId && items.find(item => item.id === draft.fixedId);
+    clearPrivateViews();
+    if (selected) {
+      services.model.items = [selected];
+      services.model.browseToken = browseToken;
+    }
+  }
   for (const input of document.querySelectorAll('[name=mode]'))
     input.addEventListener('change', async () => {
       if (!services.model.draft || services.model.busy || services.model.saving) return;
       syncDraft();
       services.model.draft.mode = input.value;
-      clearPrivateViews();
+      clearLists();
       closePreviews();
       render();
       status('播放方式已修改，保存后生效。');
@@ -30,7 +40,7 @@ function createControls(services) {
         return;
       syncDraft();
       services.model.draft.rotationType = node.dataset.rotationType;
-      clearPrivateViews();
+      clearLists();
       closePreviews();
       render();
       status('已选择' + rotationLabels[services.model.draft.rotationType] + '，保存设置后生效。');
