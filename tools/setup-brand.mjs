@@ -1,8 +1,11 @@
 // Only the installer reads desktop resources. Keep the native and web launch paths identical.
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, open, readFile, rename } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, mkdir, open, readFile, realpath, rename } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { promisify } from 'node:util';
+import { appProfile } from '../extension/app-profile.mjs';
 import { brandMarkFromHtml } from '../extension/startup-curtain.mjs';
 
 const mark = { size: 3912, hash: '4dbdbf606b4dfa8ef73a721a5f1f2d4df28750a9ff8274acf35b36cab974c1bb' };
@@ -44,6 +47,97 @@ async function fileSize(file) {
   }
 }
 
+const untrusted = '无法确认本机 ChatGPT 图标来源，请重新运行安装.bat。';
+
+// Only the installed app verified by startup-host --check-only may supply a shared icon.
+function verifiedIconTarget(root, source, report) {
+  const target = report?.target;
+  const pkg = appProfile.package;
+  if (
+    process.platform !== 'win32' || report?.schema !== 1 || report.launcher !== 'native' ||
+    report.product !== 'ZL-Prelude-Windows' || report.exitCode !== 0 || report.packageRoot !== resolve(root) ||
+    !Number.isFinite(report.targetVerifiedMs) ||
+    !(Number.isFinite(report.signatureVerifiedMs) || Number.isFinite(report.signatureCachedMs)) ||
+    target?.mode !== 'installed' || typeof target.package !== 'string' || !target.package ||
+    typeof target.appId !== 'string' || !target.appId.startsWith(pkg.family + '!') ||
+    typeof target.executable !== 'string'
+  ) throw Error(untrusted);
+  const app = dirname(target.executable);
+  if (
+    target.executable !== join(app, pkg.executable) || target.nodePath !== join(app, pkg.node) ||
+    process.execPath !== target.nodePath || source !== join(app, 'resources', 'icon-chatgpt.ico')
+  ) throw Error(untrusted);
+  return target;
+}
+
+// Node's lstat does not expose every Windows reparse tag. Check each component.
+// Match shared sources against the live Store registration as well as the report.
+async function checkWindowsIcon(source, target) {
+  const ps = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = `
+$ErrorActionPreference = 'Stop'
+for ($path = $env:ZL_ICON_SOURCE; $path; $path = [IO.Path]::GetDirectoryName($path)) {
+  if ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) { exit 1 }
+}
+if (!$env:ZL_ICON_PACKAGE) { 'single'; exit 0 }
+$packages = @(Get-AppxPackage -Name OpenAI.Codex | Where-Object {
+  $_.PackageFamilyName -ceq 'OpenAI.Codex_2p2nqsd0c76g0' -and $_.PackageFullName -ceq $env:ZL_ICON_PACKAGE -and
+  $_.SignatureKind -eq 'Store' -and !$_.IsDevelopmentMode -and $_.Status -eq 'Ok'
+})
+if ($packages.Count -ne 1) { exit 1 }
+$pkg = $packages[0]
+$apps = @((Get-AppxPackageManifest -Package $pkg).Package.Applications.Application | Where-Object {
+  ($pkg.PackageFamilyName + '!' + $_.Id) -ceq $env:ZL_ICON_APPID
+})
+if ($apps.Count -ne 1) { exit 1 }
+$exe = [IO.Path]::GetFullPath([IO.Path]::Combine($pkg.InstallLocation, $apps[0].Executable))
+if ($exe -cne $env:ZL_ICON_EXE) { exit 1 }
+'registered'
+`;
+  const { stdout } = await promisify(execFile)(ps, ['-NoProfile', '-NonInteractive', '-Command', script], {
+    windowsHide: true,
+    timeout: 30000,
+    env: {
+      ...process.env,
+      PSModulePath: join(dirname(ps), 'Modules'),
+      ZL_ICON_SOURCE: source,
+      ZL_ICON_PACKAGE: target?.package ?? '',
+      ZL_ICON_APPID: target?.appId ?? '',
+      ZL_ICON_EXE: target?.executable ?? ''
+    }
+  }).catch(() => { throw Error(untrusted); });
+  if (stdout.trim() !== (target ? 'registered' : 'single')) throw Error(untrusted);
+}
+
+async function readSourceIcon(root, resources, report) {
+  const source = resolve(resources, 'icon-chatgpt.ico');
+  const invalid = '本机 ChatGPT 图标不匹配，请检查桌面版安装或更新动画包。';
+  const before = await lstat(source, { bigint: true }).catch(error => {
+    if (error.code === 'ENOENT') throw Error(invalid);
+    throw error;
+  });
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink < 1n || (await realpath(source)) !== source)
+    throw Error(untrusted);
+  if (before.size !== BigInt(icon.size)) throw Error(invalid);
+
+  const target = before.nlink > 1n ? verifiedIconTarget(root, source, report) : null;
+  if (process.platform === 'win32') await checkWindowsIcon(source, target);
+
+  const sameFile = s => s.isFile() && s.dev === before.dev && s.ino === before.ino &&
+    s.nlink === before.nlink && s.size === before.size && s.ctimeNs === before.ctimeNs;
+  const file = await open(source, 'r');
+  try {
+    if (!sameFile(await file.stat({ bigint: true }))) throw Error(untrusted);
+    const bytes = await file.readFile();
+    if (!matches(bytes, icon)) throw Error(invalid);
+    if (!sameFile(await lstat(source, { bigint: true })) || (await realpath(source)) !== source)
+      throw Error(untrusted);
+    return bytes;
+  } finally {
+    await file.close();
+  }
+}
+
 async function readMark(resources) {
   for (const name of ['app.asar', 'webview.asar']) {
     const file = join(resources, name);
@@ -61,7 +155,7 @@ export function renderOpening(template, path) {
   return Buffer.from(parts.join(path));
 }
 
-export async function prepareBrand(root, resources, session) {
+export async function prepareBrand(root, resources, session, report) {
   const assets = join(root, 'assets');
   const ico = join(assets, 'chatgpt.ico');
   const page = join(root, 'index.html');
@@ -80,9 +174,7 @@ export async function prepareBrand(root, resources, session) {
 
   const pending = [];
   if (iconSize === null) {
-    const source = join(resources, 'icon-chatgpt.ico');
-    const bytes = (await fileSize(source)) === icon.size && (await readFile(source));
-    if (!matches(bytes, icon)) throw Error('本机 ChatGPT 图标不匹配，请检查桌面版安装或更新动画包。');
+    const bytes = await readSourceIcon(root, resources, report);
     pending.push([join(session, 'brand.ico'), ico, bytes]);
   }
   if (pageSize === null) {

@@ -2,8 +2,11 @@ import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createLibraryStore, MAX_MEDIA_BYTES } from '../extension/media-library.mjs';
+import { requireSceneAccess } from '../extension/update/guards.mjs';
+import { parseStrictJson, isVersion } from '../extension/update/policy.mjs';
 import { sameToken } from '../extension/integrity.mjs';
 import { locateWallpaperEngine, wallpaperEngineFrameCap } from '../extension/wallpaper-engine.mjs';
 import { createNativeWindowPreview } from '../extension/native-window-preview.mjs';
@@ -60,6 +63,10 @@ const files = new Set([
 ]);
 const apiPaths = new Set([
   '/api/ping',
+  '/api/updates/status',
+  '/api/updates/check',
+  '/api/updates/command',
+  '/api/updates/preferences',
   '/api/library',
   '/api/library/upload',
   '/api/library/sync',
@@ -69,6 +76,7 @@ const apiPaths = new Set([
   '/api/library/enabled',
   '/api/library/recheck',
   '/api/library/selection',
+  '/api/library/scene/access',
   '/api/library/scene/start',
   '/api/library/native-frame',
   '/api/library/native-pointer',
@@ -85,10 +93,84 @@ import { createNativeViews } from './server/native-views.mjs';
 import { createSceneJobs } from './server/scene-jobs.mjs';
 import { fail, publicError } from './server/errors.mjs';
 import { previewClient } from './server/preview-client.mjs';
+
+// When a handoff holds the update lock, reloading is still a supported
+// way to observe it. This tiny shell has no editor, media, download,
+// installer, external link, or write action, even if JavaScript fails.
+const pendingView = '/tools/update-pending.js';
+const settingsCss = '/tools/library-settings.css';
+const settingsPage = path => ['/', '/library', '/tools/library-settings.html'].includes(path);
+
+function pendingHtml(token) {
+  const query = '?token=' + encodeURIComponent(token);
+  return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<title>ZL-Prelude · 更新状态</title><link rel="stylesheet" href="' + settingsCss + query + '">' +
+    '<script src="' + pendingView + query + '" defer></script></head>' +
+    '<body><main><section class="card" aria-labelledby="pending-title">' +
+    '<p class="eyebrow">ZL-PRELUDE</p><h1 id="pending-title">更新状态待确认</h1>' +
+    '<p id="pending-status" role="status" aria-live="polite">如果已保存工作，请关闭此设置窗口和预览，并留意系统提示。不要重复安装或手动覆盖。</p>' +
+    '<div class="actions"><button id="pending-close" class="small accent" type="button" hidden>关闭此窗口</button>' +
+    '<button id="pending-back" class="small ghost" type="button" hidden>返回设置</button></div>' +
+    '</section></main></body></html>';
+}
+
+function showPendingUpdate() {
+  const key = 'zl-prelude-apply-receipt', token = new URLSearchParams(location.search).get('token');
+  const status = document.getElementById('pending-status'), close = document.getElementById('pending-close');
+  const back = document.getElementById('pending-back');
+  let id;
+  try {
+    const stored = sessionStorage.getItem(key);
+    if (typeof stored === 'string' && /^[a-f0-9]{64}$/.test(stored)) id = stored;
+  } catch {}
+  let accepted = false;
+  close.hidden = false;
+  close.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    status.textContent = '若窗口没有关闭，请点右上角 ×，并等待系统提示。不要重复安装或手动覆盖。';
+    window.close();
+  });
+  async function poll() {
+    try {
+      const result = await fetch('/api/updates/status' + (id ? '?apply=' + id : ''), {
+        headers: { 'X-Settings-Token': token },
+        signal: AbortSignal.timeout(5000), redirect: 'error'
+      });
+      if (result.ok) {
+        const transfer = (await result.json())?.transfer;
+        const receipt = transfer?.receipt;
+        const exact = id && receipt?.id === id;
+        if (transfer?.phase === 'handoff' || (exact && receipt.outcome === 'accepted')) accepted = true;
+        if (accepted) {
+          status.textContent = '已交给更新程序。请保存工作，退出 ChatGPT（包括托盘），关闭设置和预览窗口，等待系统提示。';
+          return;
+        }
+        if (exact && receipt.outcome === 'refused' && ['idle', 'unsupported'].includes(transfer.transaction) &&
+            !['applying', 'handoff', 'unconfirmed'].includes(transfer.phase)) {
+          status.textContent = '已确认本次没有启动安装。可以返回设置。';
+          back.hidden = false;
+          back.addEventListener('click', event => {
+            if (!event.isTrusted) return;
+            try { sessionStorage.removeItem(key); } catch {}
+            // Stay in the same authenticated local editor. If it is locked
+            // again, the server will serve this safe observer rather than settings.
+            location.replace('/library?token=' + encodeURIComponent(token));
+          }, { once: true });
+          return;
+        }
+      }
+    } catch { /* A disconnected/closed editor is not evidence of a refused install. */ }
+    setTimeout(poll, 2000);
+  }
+  if (/^[a-f0-9]{48}$/.test(token || '')) void poll();
+}
+
 export async function createSettingsServer({
   root,
   settingsRoot = root,
   onLibraryChange,
+  updateSession,
   idleMs = 300000,
   makeNativeWindow = createNativeWindowPreview
 }) {
@@ -112,7 +194,7 @@ export async function createSettingsServer({
       browseGrant = { token: randomBytes(24).toString('hex'), revision };
     return browseGrant.token;
   }
-  async function jsonBody(request, limit = 45 * 1024 * 1024) {
+  async function jsonBody(request, limit = 45 * 1024 * 1024, strict = false) {
     if (Number(request.headers['content-length']) > limit) fail('请求内容过大。', 413, 'REQUEST_TOO_LARGE');
     const chunks = [];
     let size = 0;
@@ -123,12 +205,97 @@ export async function createSettingsServer({
     }
     let value;
     try {
-      value = JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
+      const raw = Buffer.concat(chunks, size);
+      value = strict ? parseStrictJson(raw, limit) : JSON.parse(raw.toString('utf8'));
     } catch {
       fail('请求格式无效，请刷新页面后重试。', 400, 'INVALID_JSON');
     }
     if (!value || typeof value !== 'object' || Array.isArray(value)) fail('请求内容格式无效。', 400, 'INVALID_JSON');
     return value;
+  }
+  // 更新接口复用已有本机令牌、同源和 Host 检查。只接受枚举操作，不接收 URL、路径或启动命令。
+  let updates, workflow, updatesClosed = false, writers = 0;
+  const canApply = () => !jobs.busy && !jobs.closing && !heavyRequests && !writers &&
+    !syncResults.get(latestSync)?.livePending && !updatesClosed;
+  async function updateRequest(request, url, reply) {
+    if (updatesClosed) fail('设置程序正在关闭。', 503, 'SERVER_CLOSING');
+    const readOnly = url.pathname === '/api/updates/status';
+    if (request.method !== (readOnly ? 'GET' : 'POST')) fail('请求方式不受支持。', 405, 'METHOD_NOT_ALLOWED');
+    const attempt = readOnly && /^\?apply=[a-f0-9]{64}$/.test(url.search) ? url.search.slice(7) : undefined;
+    if ((url.search && !attempt) || url.hash) fail('更新请求参数无效。');
+    let action, command;
+    if (!readOnly) {
+      if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers['content-type'] || ''))
+        fail('更新请求格式无效。', 415, 'INVALID_JSON');
+      const body = await jsonBody(request, 512, true);
+      if (url.pathname === '/api/updates/command') {
+        if (request.headers.origin !== origin ||
+            (request.headers['sec-fetch-site'] && request.headers['sec-fetch-site'] !== 'same-origin'))
+          fail('仅支持在本机更新中心执行此操作。', 403, 'UNAUTHORIZED_REQUEST');
+        // Handing off the verified helper may include Windows filesystem preflight.
+        if (body.action === 'apply') request.setTimeout(180000);
+        command = body;
+      } else if (url.pathname === '/api/updates/check') {
+        if (Object.keys(body).length) fail('检查更新不接受其他参数。');
+      } else {
+        if (Object.keys(body).length !== 2) fail('更新操作参数无效。');
+        if (body.action === 'auto' && typeof body.enabled === 'boolean')
+          action = { action: 'auto', enabled: body.enabled };
+        else if (['skip', 'later'].includes(body.action) && isVersion(body.version))
+          action = { action: body.action, version: body.version };
+        else fail('更新操作无效。');
+      }
+    }
+    try {
+      // 素材库和恢复说明不依赖更新模块可用。status 只读本机缓存。
+      const { createUpdateService } = await import('../extension/update/service.mjs');
+      if (updatesClosed) throw new Error('closed');
+      updates ??= createUpdateService(root);
+      if (!workflow) {
+        // A signed-notice check and manual recovery must remain usable even when
+        // a download component is missing. Never import the installer on GET.
+        const api = await import('./update-workflow.mjs').catch(() => null);
+        if (updatesClosed) throw new Error('closed');
+        if (api) workflow ??= api.createUpdateWorkflow(root, { ...updateSession, canApply });
+      }
+      if (command && !workflow) throw new Error('unavailable');
+      const transaction = workflow ? await workflow.transactionState({ fresh: !readOnly }) : 'unknown';
+      if (!readOnly && !command && (workflow?.locked() || (workflow && workflow.held(transaction))))
+        fail('本机更新尚未结束，不能重复操作。', 409, 'TX_LOCKED');
+      const state = readOnly || command
+        ? await updates.status()
+        : action ? await updates.action(action) : await updates.check({ manual: true });
+      // 没有原始响应、第三方链接、认证令牌或磁盘路径。
+      const view = {};
+      for (const key of [
+        'currentVersion', 'build', 'level', 'version', 'scope', 'minSupported', 'summary', 'blocked',
+        'checkedAt', 'error', 'automatic', 'skipped', 'snoozeUntil', 'checking', 'retryAt'
+      ]) {
+        const value = state[key];
+        if (value === null || ['boolean', 'number', 'string'].includes(typeof value)) view[key] = value;
+      }
+      for (const key of ['recoveryRequired', 'clockRecovery'])
+        if (typeof state[key] === 'boolean') view[key] = state[key];
+      if (command) await workflow.command(command, state, transaction);
+      const latest = command?.action === 'apply' ? await workflow.transactionState({ fresh: true }) : transaction;
+      view.transfer = workflow?.view(state, latest, command?.action === 'apply' ? command.id : attempt) ??
+        { phase: 'unavailable' };
+      if (workflow?.shouldClose()) {
+        // Let this final response flush. No further media writes are accepted.
+        setImmediate(() => close().catch(() => {}));
+      }
+      return reply(200, view);
+    } catch (error) {
+      if (error?.expose) throw error;
+      return reply(503, { error: '无法完成更新操作，请重试。', code: 'UPDATE_UNAVAILABLE' });
+    }
+  }
+  async function closeUpdates() {
+    if (updatesClosed) return;
+    updatesClosed = true;
+    try {
+      await Promise.allSettled([updates?.close(), workflow?.close()]);
+    } catch {}
   }
   async function heavy(fn) {
     if (heavyRequests >= 2) fail('正在处理其它素材，请稍后重试。', 429, 'SERVER_BUSY');
@@ -248,6 +415,7 @@ export async function createSettingsServer({
   }
   const server = createServer(async (request, response) => {
     activeRequests++;
+    let writing = false;
     lastActivity = Date.now();
     request.setTimeout(30000, () => request.destroy());
     response.setHeader('Cache-Control', 'no-store');
@@ -265,6 +433,41 @@ export async function createSettingsServer({
       if (request.headers.host !== host)
         return reply(403, { error: '设置页地址无效，请重新打开。', code: 'INVALID_HOST' });
       const url = new URL(request.url, origin);
+      if (url.origin !== origin || url.username || url.password)
+        return reply(403, { error: '设置页地址无效。', code: 'INVALID_HOST' });
+      // Do not let a page reload fall through to a JSON error or briefly
+      // expose any settings controls while an install may own the directory.
+      // The shell and BOTH passive assets require the same local session.
+      const pendingShell = workflow?.locked() && settingsPage(url.pathname);
+      const pendingAsset = url.pathname === pendingView ||
+        (url.pathname === settingsCss && url.searchParams.has('token'));
+      if (request.method === 'GET' && (pendingShell || pendingAsset)) {
+        const keys = [...url.searchParams.keys()];
+        if (url.hash || !sameToken(url.searchParams.get('token'), token) ||
+            !(keys.length === 1 || (pendingShell && keys.length === 2 && url.searchParams.get('updates') === '1')) ||
+            keys.filter(key => key === 'token').length !== 1 ||
+            (request.headers.origin && request.headers.origin !== origin) ||
+            (request.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(request.headers['sec-fetch-site'])))
+          return reply(403, { error: '设置页会话无效，请重新打开。', code: 'UNAUTHORIZED_SESSION' });
+        if (pendingShell) {
+          response.setHeader('X-DNS-Prefetch-Control', 'off');
+          response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'");
+          response.setHeader('Content-Type', types['.html']);
+          response.end(pendingHtml(token));
+        } else if (url.pathname === pendingView) {
+          response.setHeader('Content-Type', types['.js']);
+          response.end('(' + showPendingUpdate.toString() + ')();');
+        } else {
+          const css = await staticFile('tools/library-settings.css');
+          response.setHeader('Content-Type', types['.css']);
+          response.end(css);
+        }
+        return;
+      }
+      const updateReadback = url.pathname === '/api/updates/status' && request.method === 'GET';
+      const updateCommand = url.pathname === '/api/updates/command' && request.method === 'POST';
+      if (updatesClosed || (workflow?.locked() && !updateReadback && !updateCommand))
+        return reply(409, { error: '更新程序已启动，设置已锁定。', code: 'UPDATE_LOCKED' });
       if (url.pathname.startsWith('/scene-import/')) {
         if (
           request.method !== 'GET' ||
@@ -282,6 +485,7 @@ export async function createSettingsServer({
         } catch {
           fail('场景资源编号无效。');
         }
+        requireSceneAccess(settingsRoot);
         const asset = await library.getPendingSceneAsset(job.uploadId, part);
         response.setHeader('Content-Type', asset.mime);
         response.setHeader('Content-Length', asset.size);
@@ -358,6 +562,7 @@ export async function createSettingsServer({
         } catch {
           fail('场景资源编号无效。');
         }
+        if (part.startsWith('scene:')) requireSceneAccess(settingsRoot);
         const asset = await library.getAsset(parts[2], part, { allowBrowse });
         let start = 0,
           end = asset.size - 1;
@@ -417,6 +622,12 @@ export async function createSettingsServer({
           (request.headers.origin && request.headers.origin !== origin)
         )
           return reply(403, { error: '请求未获本机设置页授权，请重新打开。', code: 'UNAUTHORIZED_REQUEST' });
+        if (request.method === 'POST' && url.pathname !== '/api/updates/command') {
+          writers++;
+          writing = true;
+        }
+        if (url.pathname.startsWith('/api/updates/') && apiPaths.has(url.pathname))
+          return await updateRequest(request, url, reply);
         if (url.pathname === '/api/ping' && request.method === 'GET') {
           await library.touchUpload(url.searchParams.get('upload')).catch(() => {});
           return reply(200, { ok: true });
@@ -466,6 +677,12 @@ export async function createSettingsServer({
               return uploaded;
             })
           );
+        // 大文件的重复校验可能需要再次流式读取原件。取消时也需等实际提交结果。
+        if (
+          request.method === 'POST' &&
+          ['/api/library/prepare', '/api/library/scene/commit', '/api/library/scene/cancel'].includes(url.pathname)
+        )
+          request.setTimeout(180000);
         if (url.pathname === '/api/library/prepare' && request.method === 'POST')
           return reply(
             200,
@@ -474,7 +691,7 @@ export async function createSettingsServer({
               const input = await jsonBody(request, MAX_PREPARED_REQUEST),
                 item = await library.finishImport(input.id, input.prepared),
                 state = await library.getState();
-              return { item, state, browseToken: browseToken(state.revision) };
+              return { item, reused: item.id !== input.id, state, browseToken: browseToken(state.revision) };
             })
           );
         // The interactions' pointer for a running preview, on its own (see native-scene-playback.js).
@@ -484,8 +701,17 @@ export async function createSettingsServer({
           (url.pathname === '/api/library/native-pointer' || url.pathname === '/api/library/native-frame')
         )
           return await views.handle({ request, response, url, reply });
-        if (url.pathname === '/api/library/scene/start' && request.method === 'POST')
-          return reply(202, startJob(await jsonBody(request, 1024 * 1024)));
+        if (url.pathname === '/api/library/scene/access' && request.method === 'GET') {
+          if (url.search) fail('互动场景状态请求无效。');
+          // The guard verifies the actual local policy without a network check.
+          requireSceneAccess(settingsRoot);
+          return reply(200, { allowed: true });
+        }
+        if (url.pathname === '/api/library/scene/start' && request.method === 'POST') {
+          const input = await jsonBody(request, 1024 * 1024);
+          requireSceneAccess(settingsRoot);
+          return reply(202, startJob(input));
+        }
         if (url.pathname === '/api/library/scene/status' && request.method === 'GET')
           return reply(200, jobState(sceneJob(url.searchParams.get('jobId'))));
         if (url.pathname === '/api/library/scene/cancel' && request.method === 'POST')
@@ -522,6 +748,7 @@ export async function createSettingsServer({
             state = await library.getState({ includeItems: true });
           if (input.revision !== state.revision)
             fail('素材库已变化，请刷新后重新导出；未保存设置仍会保留。', 409, 'REVISION_CONFLICT');
+          requireSceneAccess(settingsRoot);
           const allowBrowse = !!(
               browseGrant &&
               browseGrant.revision === state.revision &&
@@ -546,10 +773,13 @@ export async function createSettingsServer({
           const input = await jsonBody(request, 8192);
           return reply(200, notify(await library.removeItem(input.id)));
         }
-        if (url.pathname === '/api/library/scene/properties' && request.method === 'GET')
+        if (url.pathname === '/api/library/scene/properties' && request.method === 'GET') {
+          requireSceneAccess(settingsRoot);
           return reply(200, await library.getSceneProperties(url.searchParams.get('id')));
+        }
         if (url.pathname === '/api/library/scene/properties' && request.method === 'POST') {
           const input = await jsonBody(request, 2 * 1024 * 1024);
+          requireSceneAccess(settingsRoot);
           if (!Number.isSafeInteger(input.sceneRevision) || input.sceneRevision < 0)
             fail('请重新打开场景选项后再保存。', 409, 'SCENE_REVISION_CONFLICT');
           const update = () =>
@@ -630,15 +860,27 @@ export async function createSettingsServer({
       )
         return reply(403, { error: '设置页会话无效，请重新打开。', code: 'UNAUTHORIZED_SESSION' });
       let body = await staticFile(name);
+      if (name === 'tools/library-settings.html') response.setHeader('X-DNS-Prefetch-Control', 'off');
       if (name === 'tools/library-settings.html' || name === 'tools/scene-preview.html')
         response.setHeader(
           'Content-Security-Policy',
           "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: data:; script-src 'self'; worker-src 'self'; frame-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
         );
       if (name === 'index.html') {
+        // Old prepared opening files keep their original bytes. Present the
+        // actual product version only in the local preview response.
+        let previewVersion = '版本未确认';
+        try {
+          const { readProduct } = await import('../extension/update/storage.mjs');
+          const { version } = readProduct(root);
+          if (isVersion(version)) previewVersion = 'v' + version;
+        } catch { /* The preview remains usable if the version is unknown. */ }
         body = Buffer.from(
           body
             .toString('utf8')
+            .replace('<title>启动动画预览 · ZL-Prelude-Windows v1.0.0</title>',
+              '<title>启动动画预览 · ZL-Prelude-Windows ' + previewVersion + '</title>')
+            .replace('<span class="version">v1.0.0</span>', '<span class="version">' + previewVersion + '</span>')
             .replaceAll('src="assets/artwork.jpg"', '')
             .replace('<script src="assets/contours.js" defer></script>', '')
             .replace("connect-src 'none'", "connect-src 'self'; worker-src 'self'; frame-src 'self'")
@@ -666,6 +908,7 @@ export async function createSettingsServer({
         reply(value.status, { error: value.error, code: value.code });
       } else response.destroy();
     } finally {
+      if (writing) writers--;
       activeRequests--;
       lastActivity = Date.now();
     }
@@ -692,7 +935,16 @@ export async function createSettingsServer({
   });
   origin = `http://127.0.0.1:${server.address().port}`;
   host = new URL(origin).host;
-  async function close() {
+  let closing;
+  function close() {
+    return closing ??= finishClose();
+  }
+  async function finishClose() {
+    await closeUpdates();
+    for (const { stream, response } of mediaStreams) {
+      stream.destroy();
+      response.destroy();
+    }
     await retireNativeViews();
     await stopJobs();
     await nativeWindow.dispose().catch(() => {});
@@ -710,6 +962,7 @@ export async function createSettingsServer({
     Math.min(10000, idleMs)
   );
   server.once('close', () => {
+    void closeUpdates();
     clearInterval(watchdog);
     retireNativeViews().catch(() => {});
     stopJobs().catch(() => {});
@@ -717,3 +970,46 @@ export async function createSettingsServer({
   });
   return { server, origin, token, url: `${origin}/library?token=${token}`, library, close };
 }
+
+// Launched directly by the native update entry, never via a web-supplied argument.
+// Output is a fixed handshake only: no URL, token, path or error details.
+async function openUpdateEditor(args) {
+  if (process.platform !== 'win32' || args[0] !== '--updates' ||
+      !(args.length === 1 || (args.length === 3 && args[1] === '--mandatory-download' &&
+          /^[0-9a-f]{64}$/.test(args[2])))) throw new Error('Invalid update entry.');
+  const root = dirname(dirname(fileURLToPath(import.meta.url)));
+  const deadline = setTimeout(() => process.exit(1), 13000);
+  process.stdout.on('error', () => process.exit(1));
+  const onOpen = async () => {
+    clearTimeout(deadline);
+    const timeout = setTimeout(() => process.exit(1), 3000);
+    try {
+      await new Promise((resolveWrite, reject) =>
+        process.stdout.write('ZL4:opened\n', error => error ? reject(error) : resolveWrite()));
+      if (args.length === 3) {
+        // Native Yes also needs a live parent's exact acknowledgement + EOF.
+        // An absent parent, extra bytes, timeout, or a stale offer never starts I/O.
+        const expected = Buffer.from('ZL4:confirm\n');
+        let index = 0;
+        for await (const chunk of process.stdin) {
+          if (chunk.length > expected.length - index || !expected.subarray(index, index + chunk.length).equals(chunk))
+            process.exit(1);
+          index += chunk.length;
+        }
+        if (index !== expected.length) process.exit(1);
+      }
+      clearTimeout(timeout);
+    } catch { process.exit(1); }
+  };
+  const { openSettingsBrowser } = await import('./editor-launch.mjs');
+  const editor = await createSettingsServer({ root, updateSession: { nativeOffer: args[2], onOpen } });
+  try {
+    await openSettingsBrowser({ root, url: editor.url + '&updates=1' });
+  } catch (error) {
+    clearTimeout(deadline);
+    await editor.close();
+    throw error;
+  }
+}
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  openUpdateEditor(process.argv.slice(2)).catch(() => { process.exitCode = 1; });

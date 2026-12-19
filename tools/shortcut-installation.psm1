@@ -1,6 +1,5 @@
 ﻿$ErrorActionPreference = 'Stop'
-# Target-app facts shared with the launcher and runner (extension\app-profile.json).
-$script:AppProfile = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'extension\app-profile.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+Import-Module (Join-Path $PSScriptRoot 'update-interlock.psm1')
 
 function Assert-AnimationSafePath {
     param([Parameter(Mandatory=$true)][string]$Path, [string[]]$AllowedRoots, [switch]$AllowMissing, [switch]$SkipHardLinks)
@@ -20,9 +19,14 @@ function Assert-AnimationSafePath {
             $Item = Get-Item -LiteralPath $Current -Force
             if (($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw ('拒绝修改联接或符号链接路径：' + $Current) }
             if (-not $Item.PSIsContainer -and -not $SkipHardLinks) {
-                $Fsutil = Join-Path $env:SystemRoot 'System32\fsutil.exe'
-                $Links = @(& $Fsutil hardlink list $Current 2>$null)
-                if ($LASTEXITCODE -ne 0 -or $Links.Count -ne 1) { throw ('无法确认文件独立，或文件有多个硬链接：' + $Current) }
+                if ('PreludeLifecycle.DirectoryIdentity' -as [type]) {
+                    $single=[PreludeLifecycle.DirectoryIdentity]::SingleLink($Current)
+                } else {
+                    # Standalone, read-only checks may run before lifecycle initialization.
+                    $links=@(& (Join-Path $env:SystemRoot 'System32\fsutil.exe') hardlink list $Current 2>$null)
+                    $single=$LASTEXITCODE -eq 0 -and $links.Count -eq 1
+                }
+                if (!$single) { throw ('无法确认文件独立，或文件有多个硬链接：' + $Current) }
             }
         } elseif ($Current -eq $Full -and -not $AllowMissing) { throw ('路径不存在：' + $Full) }
         $Parent = Split-Path -Parent $Current
@@ -133,22 +137,25 @@ function Test-AnimationShortcutTarget($Shortcut, [string]$Path, $Target, $Proper
     return $false
 }
 
-function Test-AnimationDesktopAlias($Shortcut, [string]$Path, $Target) {
+function Test-AnimationDesktopAlias($Shortcut, [string]$Path, $Target, $AppProfile) {
     if ($Target.mode -ne 'installed' -or
         [IO.Path]::GetFileNameWithoutExtension($Path) -notmatch '^(?i:ChatGPT|Codex)$' -or
         -not [string]::IsNullOrWhiteSpace([string]$Shortcut.Arguments) -or
-        [IO.Path]::GetFileName([string]$Shortcut.TargetPath) -ine [string]$script:AppProfile.package.executable) { return $false }
+        [IO.Path]::GetFileName([string]$Shortcut.TargetPath) -ine [string]$AppProfile.package.executable) { return $false }
     try {
         $Source = Assert-AnimationSafePath -Path $Shortcut.TargetPath -SkipHardLinks
         # Copied ChatGPT executables can use the ordinary account when no isolation
         # arguments are supplied. Read metadata only; launch the verified Target.
-        return [Diagnostics.FileVersionInfo]::GetVersionInfo($Source).ProductName -ceq [string]$script:AppProfile.package.productName
+        return [Diagnostics.FileVersionInfo]::GetVersionInfo($Source).ProductName -ceq [string]$AppProfile.package.productName
     } catch { return $false }
 }
 
 function Get-AnimationShortcutPlan {
     param([Parameter(Mandatory=$true)][string]$PackageRoot, [Parameter(Mandatory=$true)]$Target, [hashtable]$Locations, [scriptblock]$ShellFactory, [scriptblock]$PropertyReader)
     $PackageRoot = Assert-AnimationSafePath -Path $PackageRoot
+    # Read the target profile only after the entrypoint holds the lifecycle lock.
+    $profilePath=Assert-AnimationSafePath -Path (Join-Path $PackageRoot 'extension\app-profile.json') -AllowedRoots @($PackageRoot)
+    $AppProfile=Get-Content -LiteralPath $profilePath -Raw -Encoding UTF8 | ConvertFrom-Json
     if (-not $Locations) { $Locations = Get-AnimationLocations }
     if (-not $ShellFactory) { $ShellFactory = { New-Object -ComObject WScript.Shell } }
     if (-not $PropertyReader) { $PropertyReader = { param($LinkPath) $App = New-Object -ComObject Shell.Application; $Item = $App.Namespace((Split-Path -Parent $LinkPath)).ParseName((Split-Path -Leaf $LinkPath)); return @{appId=$Item.ExtendedProperty('System.AppUserModel.ID');parsingPath=$Item.ExtendedProperty('System.Link.TargetParsingPath')} } }
@@ -172,7 +179,7 @@ function Get-AnimationShortcutPlan {
                 Assert-AnimationSafePath -Path $Path -AllowedRoots @($Locations.Values) | Out-Null
                 $Shortcut = $Shell.CreateShortcut($Path)
                 $MatchesTarget = Test-AnimationShortcutTarget -Shortcut $Shortcut -Path $Path -Target $Target -PropertyReader $PropertyReader
-                if (-not $MatchesTarget -and $Key -eq 'Desktop') { $MatchesTarget = Test-AnimationDesktopAlias -Shortcut $Shortcut -Path $Path -Target $Target }
+                if (-not $MatchesTarget -and $Key -eq 'Desktop') { $MatchesTarget = Test-AnimationDesktopAlias -Shortcut $Shortcut -Path $Path -Target $Target -AppProfile $AppProfile }
                 if (-not $MatchesTarget) { continue }
                 if ((Get-Item -LiteralPath $Path -Force).IsReadOnly) {
                     $Warnings.Add(('入口只读，无法安装：' + $Path))
@@ -196,7 +203,7 @@ function Get-AnimationShortcutPlan {
                     Assert-AnimationSafePath -Path $PublicPath -AllowedRoots @($Locations.CommonDesktop) | Out-Null
                     $PublicShortcut = $Shell.CreateShortcut($PublicPath)
                     if (Test-AnimationShortcutTarget -Shortcut $PublicShortcut -Path $PublicPath -Target $Target -PropertyReader $PropertyReader) { $PublicMatch = $true }
-                    if (Test-AnimationDesktopAlias -Shortcut $PublicShortcut -Path $PublicPath -Target $Target) { $PublicMatch = $true }
+                    if (Test-AnimationDesktopAlias -Shortcut $PublicShortcut -Path $PublicPath -Target $Target -AppProfile $AppProfile) { $PublicMatch = $true }
                 } catch { $Warnings.Add(('无法确认公共桌面入口：' + $PublicPath)) }
                 if ($PublicMatch) { throw ('公共桌面已有相关图标，未创建重复入口，也未修改所有用户的快捷方式。请先将该入口移到自己的桌面，再安装：' + $PublicPath) }
             }
@@ -443,12 +450,17 @@ function Invoke-AnimationShortcutUninstallCore {
 }
 
 function Invoke-AnimationInstallationLock([string]$PackageRoot,[scriptblock]$Operation) {
-    $PackageRoot=Assert-AnimationSafePath -Path $PackageRoot
-    $Sha=[Security.Cryptography.SHA256]::Create()
-    try{$Name='Local\ZL-Prelude-Windows-'+([BitConverter]::ToString($Sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($PackageRoot.ToLowerInvariant())))).Replace('-','')}finally{$Sha.Dispose()}
-    $Mutex=New-Object Threading.Mutex($false,$Name);$Held=$false
-    try{try{$Held=$Mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$Held=$true};if(-not $Held){throw '安装或卸载已在运行，请等待它完成后重试。'};& $Operation}
-    finally{if($Held){$Mutex.ReleaseMutex()};$Mutex.Dispose()}
+    # Also guard callers that import this module directly. In normal BAT
+    # usage .NET's named mutex is re-entrant on this same PowerShell thread.
+    $Lifecycle=Enter-AnimationLifecycle $PackageRoot
+    try {
+        $PackageRoot=Assert-AnimationSafePath -Path $Lifecycle.Root
+        $Sha=[Security.Cryptography.SHA256]::Create()
+        try{$Name='Local\ZL-Prelude-Windows-'+([BitConverter]::ToString($Sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($PackageRoot.ToLowerInvariant())))).Replace('-','')}finally{$Sha.Dispose()}
+        $Mutex=New-Object Threading.Mutex($false,$Name);$Held=$false
+        try{try{$Held=$Mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$Held=$true};if(-not $Held){throw '安装或卸载已在运行，请等待它完成后重试。'};& $Operation}
+        finally{if($Held){$Mutex.ReleaseMutex()};$Mutex.Dispose()}
+    } finally {Exit-AnimationLifecycle $Lifecycle}
 }
 
 function Invoke-AnimationShortcutInstall {
@@ -481,7 +493,7 @@ public static string[] Parse(string command) {
 
 function Get-AnimationPackageProcesses([string]$PackageRoot, [int]$ParentId, [hashtable]$PreviousParents = @{}) {
     $HostPath = Join-Path $PackageRoot 'extension\startup-host.exe'
-    $Scripts = @('extension\installed-session.mjs','extension\run-windows.mjs','tools\compat-check.mjs') | ForEach-Object {Join-Path $PackageRoot $_}
+    $Scripts = @('extension\installed-session.mjs','extension\run-windows.mjs') | ForEach-Object {Join-Path $PackageRoot $_}
     $Profile = Join-Path $PackageRoot 'Windows\settings-browser-profile'
     $BrowserNames = @('msedge.exe','chrome.exe','msedge_crashpad_handler.exe','chrome_crashpad_handler.exe','crashpad_handler.exe')
     $Names = @('startup-host.exe','node.exe','powershell.exe','cmd.exe','reg.exe') + $BrowserNames
@@ -518,7 +530,7 @@ function Get-AnimationPackageProcesses([string]$PackageRoot, [int]$ParentId, [ha
                 # A standalone batch window can be sitting at "pause" with the
                 # package as its working directory. Never close an interactive shell.
                 $Batch = $Matches.bat
-                if (@('启动动画.bat','删除动画.bat','修改图片配置.bat','预览动画.bat','兼容性自检.bat') |
+                if (@('启动动画.bat','删除动画.bat','修改图片配置.bat','预览动画.bat') |
                     Where-Object {(Join-Path $PackageRoot $_) -eq $Batch}) {$Role = 'batch'}
             }
         }

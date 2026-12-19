@@ -421,7 +421,8 @@ async function main() {
   if (!sameLocation(dirname(session), join(win, 'runtime-temp')) || !/^i-[a-f0-9]{10}$/.test(basename(session)))
     throw Error('请从安装.bat 启动。');
   await checkPath(session);
-  const { target } = await json(join(session, 'check.json'));
+  const report = await json(join(session, 'check.json'));
+  const { target } = report;
   if (!target?.executable || !isAbsolute(target.executable) || !sameLocation(process.execPath, target.nodePath))
     throw Error('未能确认本机 ChatGPT 安装位置。请重新运行安装.bat。');
   const resources = join(dirname(target.executable), 'resources');
@@ -429,14 +430,18 @@ async function main() {
   await checkPath(join(root, 'assets'));
   await checkPath(join(root, 'index.template.html'));
   async function prepareLocal() {
-    const created = await prepareBrand(root, resources, session);
+    const created = await prepareBrand(root, resources, session, report);
     console.log(created ? '已从本机 ChatGPT 准备并校验图标与启动标志。' : '已校验并复用本机图标与启动标志。');
+  }
+  // Missing optional engine requests a choice, never authorizes success.
+  if (process.argv[3] === '--media-only') {
+    await prepareLocal();
+    return;
   }
   const manual = process.env.WALLPAPER_ENGINE_DIR;
   const source = manual ? resolve(manual) : (await locateWallpaperEngine({ refresh: true }))?.root;
   if (!source || !(await info(join(source, 'wallpaper64.exe')))?.isFile()) {
-    await prepareLocal();
-    console.log('没有找到本机 Wallpaper Engine。请先通过 Steam 安装。');
+    console.log('未找到可用的 Wallpaper Engine。仅使用图片和视频时可以跳过。');
     process.exitCode = 12;
     return;
   }

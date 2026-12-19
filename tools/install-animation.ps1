@@ -1,22 +1,26 @@
 ﻿param([ValidateSet('install','uninstall')][string]$Action='install', [switch]$CheckOnly)
 $ErrorActionPreference='Stop'
+$Lifecycle=$null
 $env:PSModuleAnalysisCachePath='NUL'
 # Started from a PowerShell 7 session (e.g. a .bat run in its terminal), Windows PowerShell
 # inherits 7's module path and cannot load Get-FileHash. Built-in modules only.
 $env:PSModulePath=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules'
 [Console]::OutputEncoding=New-Object Text.UTF8Encoding($false)
 try {
-    # Locate the package and task cache before loading any PowerShell modules.
-    $PackageRoot=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
+    # Take the interlock before any project writes, mutable reads or
+    # shortcut/process work. This lease survives both nested uninstall calls.
+    Import-Module (Join-Path $PSScriptRoot 'update-interlock.psm1') -Force
+    $Lifecycle=Enter-AnimationLifecycle ([IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot)))
+    $PackageRoot=$Lifecycle.Root
     $RuntimePath=Join-Path $PackageRoot 'Windows\runtime-temp'
     foreach($Path in @($PackageRoot,$RuntimePath,(Join-Path $RuntimePath 'module-analysis.cache'))) {
         $Current=$Path
-        while($Current){if(Test-Path -LiteralPath $Current){$Item=Get-Item -LiteralPath $Current -Force;if(($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw ('拒绝链接路径：'+$Current)};if(-not $Item.PSIsContainer){$Links=@(& (Join-Path $env:SystemRoot 'System32\fsutil.exe') hardlink list $Current 2>$null);if($LASTEXITCODE -ne 0 -or $Links.Count -ne 1){throw ('拒绝硬链接文件：'+$Current)}}};$Parent=Split-Path -Parent $Current;if($Parent -eq $Current){break};$Current=$Parent}
+        while($Current){if(Test-Path -LiteralPath $Current){$Item=Get-Item -LiteralPath $Current -Force;if(($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw ('拒绝链接路径：'+$Current)};if(-not $Item.PSIsContainer){if(-not [PreludeLifecycle.DirectoryIdentity]::SingleLink($Current)){throw ('拒绝硬链接文件：'+$Current)}}};$Parent=Split-Path -Parent $Current;if($Parent -eq $Current){break};$Current=$Parent}
     }
     if(-not (Test-Path -LiteralPath $RuntimePath)){[IO.Directory]::CreateDirectory($RuntimePath)|Out-Null}
     $env:TEMP=$RuntimePath;$env:TMP=$RuntimePath;$env:PSModuleAnalysisCachePath=Join-Path $RuntimePath 'module-analysis.cache'
     Import-Module (Join-Path $PSScriptRoot 'shortcut-installation.psm1') -Force
-    $PackageRoot=Assert-AnimationSafePath -Path (Split-Path -Parent $PSScriptRoot)
+    $PackageRoot=Assert-AnimationSafePath -Path $Lifecycle.Root
     if ($Action -eq 'uninstall') {
         $Result=Invoke-AnimationShortcutUninstall -PackageRoot $PackageRoot -CheckOnly:$CheckOnly
         if ($CheckOnly) {$Result | ConvertTo-Json -Depth 12;exit 0}
@@ -41,7 +45,7 @@ try {
     if($Check.ExitCode -ne 0){throw '无法验证 ChatGPT 的安装与签名。'}
     $Target=[pscustomobject]@{mode='installed';appId=$Info.target.appId;executable=$Info.target.executable}
     if(-not $CheckOnly){
-        Write-Host 'ZL-Prelude-Windows v1.0.0  |  Zl-Ai-Yt  |  非官方工具，仅限个人非商业使用。'
+        Write-Host 'ZL-Prelude-Windows v1.1.0  |  Zl-Ai-Yt  |  非官方工具，仅限个人非商业使用。'
         Write-Host '将备份并调整识别到的 ChatGPT 快捷方式。接入后将先运行 ZL-Prelude-Windows 启动器，图标和名称可能保持原样。'
         Write-Host '启动器会通过本机调试接口调整聊天页面的背景和样式。接口会保持到 ChatGPT 完全退出。共享电脑请注意本机访问权限。' -ForegroundColor Yellow
     }
@@ -58,3 +62,4 @@ try {
     Write-Host '安装没有启动 ChatGPT、修改其程序文件、设置开机自启或关闭任何程序。'
     exit 0
 } catch {Write-Host $_.Exception.Message -ForegroundColor Red;exit 1}
+finally {if($Lifecycle){Exit-AnimationLifecycle $Lifecycle}}

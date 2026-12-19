@@ -14,8 +14,14 @@ function Assert-AnimationIconPath {
             $Item = Get-Item -LiteralPath $Current -Force
             if (($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw ('Icon path is a link: ' + $Current) }
             if (-not $Item.PSIsContainer -and -not $ReadOnly) {
-                $Links = @(& (Join-Path $env:SystemRoot 'System32\fsutil.exe') hardlink list $Current 2>$null)
-                if ($LASTEXITCODE -ne 0 -or $Links.Count -ne 1) { throw ('Icon file is not independent: ' + $Current) }
+                if ('PreludeLifecycle.DirectoryIdentity' -as [type]) {
+                    $single=[PreludeLifecycle.DirectoryIdentity]::SingleLink($Current)
+                } else {
+                    # Standalone, read-only checks may run before lifecycle initialization.
+                    $links=@(& (Join-Path $env:SystemRoot 'System32\fsutil.exe') hardlink list $Current 2>$null)
+                    $single=$LASTEXITCODE -eq 0 -and $links.Count -eq 1
+                }
+                if (!$single) { throw ('Icon file is not independent: ' + $Current) }
             }
         } elseif ($Current -eq $Full -and -not $AllowMissing) { throw ('Icon path not found: ' + $Full) }
         $Parent = Split-Path -Parent $Current
