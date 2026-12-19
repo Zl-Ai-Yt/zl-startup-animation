@@ -10,6 +10,7 @@ import { parseStrictJson, isVersion } from '../extension/update/policy.mjs';
 import { sameToken } from '../extension/integrity.mjs';
 import { locateWallpaperEngine, wallpaperEngineFrameCap } from '../extension/wallpaper-engine.mjs';
 import { createNativeWindowPreview } from '../extension/native-window-preview.mjs';
+import { nativeSceneIssue } from '../extension/native-wallpaper.mjs';
 import { listWorkshop, workshopFile } from '../extension/workshop.mjs';
 import { MAX_PREPARED_REQUEST } from '../extension/settings-file.mjs';
 import { readPageScript, scriptParts } from '../extension/script-parts.mjs';
@@ -830,10 +831,16 @@ export async function createSettingsServer({
         }
         if (url.pathname === '/api/workshop' && request.method === 'GET') {
           const engine = await locateWallpaperEngine({ refresh: url.searchParams.get('refresh') === '1' });
+          // Keep videos available even when this copy cannot render a scene.
+          const items = engine?.workshop ? await listWorkshop(engine.workshop) : [];
+          const issue = items.some(item => item.kind === 'scene')
+            ? await nativeSceneIssue().catch(() => ({ message: '无法读取场景组件，请检查安装目录的访问权限。' }))
+            : null;
           return reply(200, {
             engine: !!engine,
             available: !!engine?.workshop,
-            items: engine?.workshop ? await listWorkshop(engine.workshop) : []
+            sceneIssue: issue?.message || '',
+            items
           });
         }
         if (url.pathname === '/api/library/selection' && request.method === 'GET')
