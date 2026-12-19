@@ -17,8 +17,7 @@ export function requireSceneAccess(root) {
 }
 
 // A private, offline preflight for the *rebuilt* host only. No path, URL,
-// scope or decision comes from the command line. Both production switches
-// remain off until native Windows launch and recovery have passed testing.
+// scope or decision comes from the command line.
 const entry = fileURLToPath(import.meta.url);
 if (process.argv.length === 3 && process.argv[2] === '--startup-gate' && resolve(process.argv[1]) === entry) {
   const gate = readGate(resolve(dirname(entry), '..', '..'));

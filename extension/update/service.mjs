@@ -5,7 +5,7 @@ import { fetchUpdates, repository, usesPolicy } from './github.mjs';
 import { readProduct, readState, readStateForCheck, saveState, withLock } from './storage.mjs';
 
 const day = 86400000, interval = day / 4, burst = 10000;
-const allowNativeRestrictions = false; // Requires a separately validated Windows build and policy switch.
+const allowNativeRestrictions = true;
 
 function clockReversed(state, now) {
   return state.clockRecovery === true || !Number.isSafeInteger(now) || now <= 0;
@@ -17,8 +17,15 @@ function decision(config, state, now) {
     const level = version && compareVersions(config.version, version) < 0 ? 'normal' : 'none';
     return { version, level, scope: null, minSupported: null, summary: '', blocked: false };
   }
-  if (p.level === 'mandatory' && !(allowNativeRestrictions && p.blocked))
-    return { ...p, level: 'important', blocked: false };
+  if (p.level === 'mandatory') {
+    // A failed check must not strand an offline launch behind an older pause.
+    // Keep the signed floor intact for replay protection and download checks.
+    const confirmed = !state.error && state.checkedAt === state.attemptedAt &&
+      state.checkedAt > 0 && now >= state.checkedAt && now - state.checkedAt < interval &&
+      Array.isArray(state.confirmed) && state.confirmed.includes('emergency');
+    if (!(allowNativeRestrictions && p.blocked && confirmed))
+      return { ...p, level: 'important', blocked: false };
+  }
   return p;
 }
 
@@ -156,9 +163,10 @@ export function createUpdateService(root, { now = Date.now } = {}) {
   }
 
   // Claim before posting, so launches in different windows cannot both remind.
-  async function takeNotice() {
+  async function takeNotice({ mandatoryOnly = false } = {}) {
     return locked(async (config, state, at) => {
       const view = snapshot(config, state, at, false);
+      if (mandatoryOnly && !view.blocked) return null;
       const confirmed = state.checkedAt === state.attemptedAt &&
         Array.isArray(state.confirmed) && state.confirmed.includes(view.scope ? 'emergency' : 'release');
       if (!view.automatic || (usesPolicy(config) ? !confirmed : !!view.error) || view.level === 'none' ||
