@@ -1,5 +1,19 @@
 # 更新日志 · Changelog
 
+## v1.1.1
+
+- 修复 v1.1.0 在 ChatGPT 和 Skydive 共用 `ChatGPT.exe` 时可能误选 `!Skydive`、导致启动报错「Skydive is disabled.」的问题。
+- 仅使用官方应用清单中唯一的主入口 `App`。若入口缺失、重复或未通过校验，会提示并停止。
+- 原地更新后，重新核对旧记录对应的官方包、可执行文件路径和签名。确认匹配时自动将 `!Skydive` 更正为 `!App`，保留素材、设置和快捷方式备份。
+- 修复从解压目录打开设置后，导入工坊场景时误报素材丢失的问题。配置脚本会提示正确的安装目录，工坊会在导入前检查场景组件。缺少组件时仍可导入视频。
+
+### English
+
+- Fixed a v1.1.0 launch failure that could show “Skydive is disabled.” when ChatGPT and Skydive shared `ChatGPT.exe` and the launcher selected `!Skydive`.
+- Select only the unique main entry `App` in the official manifest. Show an error and stop if the entry is missing, ambiguous or fails verification.
+- After an in-place update, correct an old `!Skydive` target to `!App` once the official package, executable path and signature are verified. Preserve media, settings and shortcut backups.
+- Fixed a misleading missing-file error when importing Workshop scenes from an unprepared copy. The settings script directs users to the installed folder. The Workshop browser checks scene components before import and keeps videos available.
+
 ## v1.1.0
 
 - 首次运行 `安装.bat` 时可接受推荐位置或自选上层目录。安装器校验副本后在 `ZL-Prelude\app` 准备本机资源。位置不支持一键更新时会提示改选位置或在可用时选择手动更新。

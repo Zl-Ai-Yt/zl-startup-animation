@@ -1,6 +1,6 @@
 <p align="center"><img src="brand/zl-prelude.png" width="96" height="96" alt="ZL-Prelude-Windows"></p>
 
-# ZL-Prelude-Windows v1.1.0
+# ZL-Prelude-Windows v1.1.1
 
 [简体中文](README.md) · **English** · [Download the installer](https://github.com/Zl-Ai-Yt/zl-startup-animation/releases) · [Report an issue](https://github.com/Zl-Ai-Yt/zl-startup-animation/issues)
 
@@ -9,6 +9,14 @@ Turn an image, a video or an interactive scene into an opening animation that de
 **Unofficial software.** Zl-Ai-Yt developed this project independently. It has no affiliation with or endorsement from OpenAI, Valve (Steam) or the Wallpaper Engine team. Personal, non-commercial use only. Previewing requires no shortcut changes.
 
 > **Users on v1.0.x must upgrade manually the first time.** Follow “Manual upgrade” below to back up your data and restore your original shortcuts. Do not extract over the old version. For subsequent updates, open **Update Center** in settings with `修改图片配置.bat`. The title bar entry is not guaranteed.
+
+## Launch fix in v1.1.1
+
+This release fixes a shortcut launch failure caused by selecting the Skydive entry. Some Windows packages register both ChatGPT and Skydive against the same `ChatGPT.exe`. In v1.1.0 this could trigger “ChatGPT failed to start. Skydive is disabled.”
+
+The launcher now selects only the main application with ID `App` in the official package manifest. If that entry is missing, ambiguous or fails verification, the launcher displays an error and stops. You can leave Skydive disabled.
+
+**After an in-place update from v1.1.0**, the first launch from an integrated shortcut rechecks any saved `!Skydive` target. If both entries belong to the same official package, share the same executable path and pass signature verification, the launcher corrects the target to `!App`. Media, settings and shortcut backups stay in place. If verification fails, keep the installation records and open ChatGPT from Windows Start. A fresh installation in another folder has its own media library.
 
 ## First installation
 
@@ -24,10 +32,18 @@ Use x64 Windows with Windows PowerShell, .NET Framework 4.x, a compatible ChatGP
 
 ## Media, preview and launch
 
+If you selected the desktop during setup, open **`Desktop\ZL-Prelude\app\修改图片配置.bat`**. The copy in the extracted folder will direct you to the installed folder. The Workshop browser detects your Steam library automatically. Scene covers require the Wallpaper Engine components prepared for this installation. If they are missing, run `安装.bat` in the installed `app` folder and rescan the Workshop.
+
 - Open **`修改图片配置.bat`**. In 素材与场景, select 固定单个素材 (fixed) or 素材库轮换 (rotation). Wait for covers and outlines after import. Adjust the caption, fit and background visibility, then click 保存设置 (save settings) or press `Ctrl+S`. Rotation supports import order and shuffle without repeats. Switching conversations does not advance the queue.
 - Try PNG, JPEG, WebP or GIF images and MP4 or WebM videos. Playback depends on available codecs. Import scenes from the local Workshop or select a trusted `.pkg` with its matching `project.json`. The JSON file alone cannot play. Only use media you have rights to. Interaction, audio, scripts and native previews depend on the scene, engine and hardware.
 - Run **`预览动画.bat`** to check the opening, background and caption. Scrub the timeline or press `Esc` to skip to the end. You can preview before changing shortcuts.
 - **Optional shortcut integration.** Save work and fully exit ChatGPT, preview and settings. Run **`启动动画.bat`**. It backs up and adjusts recognized current-user shortcuts and may create a desktop entry. Check the paths listed, then launch from an integrated shortcut. Some pinned entries may still open the original app. This does not enable Windows autostart.
+
+### Test a cold start without changing shortcuts
+
+1. Extract the entire ZIP to a new folder. Run `安装.bat` and enter an unused parent folder outside the extracted package and any existing installation. In the new `ZL-Prelude\app`, run `修改图片配置.bat`, select media and save. Skip both `启动动画.bat` and `删除动画.bat` for this test.
+2. Save your work, close settings and preview, then quit ChatGPT from the system tray. Once Task Manager shows no remaining `ChatGPT.exe` or `startup-host.exe` processes, double-click **`extension\startup-host.exe`** in the new copy. Check the opening animation and chat background. This uses your usual ChatGPT account and the local debugging interface described under Privacy below.
+3. Quit ChatGPT from the tray again. Wait for the launcher to exit, then open **ChatGPT** from Windows Start. The test copy keeps its own ZL-Prelude settings and leaves your existing shortcuts unchanged.
 
 ## Update Center
 
