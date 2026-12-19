@@ -3,6 +3,7 @@
 // Part of the library store: createLibraryStore (media-library.mjs) builds the store from
 // these parts in order. The functions are the store's own, moved here unchanged; a part sees
 // the earlier parts' names through `store`.
+import { requireSceneAccess } from '../update/guards.mjs';
 import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { validateSettings, validateScenePlayback, DEFAULT_SCENE_PLAYBACK } from '../settings-file.mjs';
@@ -129,12 +130,14 @@ export function createLibraryState(store) {
         const item = ID.test(fixedId) && s.items.find(i => i.id === fixedId);
         if (!item) fail('指定的固定素材不存在。', 404, 'MEDIA_NOT_FOUND');
         if (activating || fixedId !== s.fixedId) {
+          if (item.kind === 'scene') requireSceneAccess(store.root);
           if (item.unavailable || item.needsRecheck)
             fail('这份素材尚未通过校验，请在固定素材卡片或素材库中点击“重新检查”。', 409, 'MEDIA_RECHECK_REQUIRED');
           // 文件可能在选择后、提交前被移走。失败时保留原选择、版本和轮换队列。
           try {
             await readMaterialInfo(store, item, failures);
           } catch (error) {
+            if (error.code === 'UPDATE_REQUIRED') throw error;
             if (error instanceof PendingPackageCheck) throw error;
             fail('无法读取这份素材，原选择已保留。请修复文件后点击“重新检查”。', 409, 'MEDIA_RECHECK_REQUIRED');
           }

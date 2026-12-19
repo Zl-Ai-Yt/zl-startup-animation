@@ -3,7 +3,8 @@
 // Part of the library store: createLibraryStore (media-library.mjs) builds the store from
 // these parts in order. The functions are the store's own, moved here unchanged; a part sees
 // the earlier parts' names through `store`.
-import { lstat, readdir, mkdir, readFile, writeFile, rename, open, stat } from 'node:fs/promises';
+import { requireSceneAccess } from '../update/guards.mjs';
+import { lstat, readdir, mkdir, readFile, writeFile, rename, open, stat, unlink, rmdir } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { packageVersion } from '../native-package.mjs';
 import { join, dirname } from 'node:path';
@@ -74,17 +75,135 @@ export function createLibraryImport(store) {
   const uploadOwner = randomUUID(),
     graceMs = 30 * 60 * 1000;
   const activity = new Map();
+  // 重复请求返回真实条目；只在当前设置服务保留有限的回执，不增加清单、队列或磁盘记录。
+  const receipts = new Map();
+  function committedItem(s, id) {
+    const target = receipts.get(id);
+    return s?.items.find(item => item.id === (target || id));
+  }
+  // 只记录本服务亲自创建的临时文件。遇到外部增补、锁定或旧进程遗留，一律保留而非递归删除。
+  async function rememberTemporary(id, path) {
+    const files = activity.get(id)?.files;
+    if (!files) return;
+    await safe(path);
+    files.set(path, (await packageVersion(path)).version);
+  }
+  async function validateUpload(stage, meta) {
+    if (!Number.isSafeInteger(meta.bytes) || meta.bytes <= 0 || !/^[0-9a-f]{64}$/.test(meta.sha256))
+      fail('上传记录无效，请重新导入。');
+    const own = activity.get(meta.id);
+    if (!own?.files) return;
+    const source = join(stage, 'original' + MIME.get(meta.mime));
+    await safe(source);
+    if (
+      meta.ownerId !== uploadOwner ||
+      meta.ownerPid !== process.pid ||
+      meta.sha256 !== own.sha256 ||
+      own.files.get(source) !== (await packageVersion(source, meta.bytes)).version
+    )
+      fail('导入中原件发生变化，请重新上传。', 409, 'MEDIA_CHANGED');
+  }
+  async function retireDuplicate(stage, meta, item) {
+    const files = activity.get(meta.id)?.files;
+    try {
+      if (files) {
+        const directories = new Set([stage]);
+        for (const [path, version] of files) {
+          await safe(path);
+          if ((await packageVersion(path)).version !== version) continue;
+          await unlink(path);
+          const parent = dirname(path);
+          if (parent !== stage) {
+            directories.add(join(stage, 'scene'));
+            directories.add(parent);
+          }
+        }
+        for (const path of [...directories].sort((a, b) => b.length - a.length)) {
+          await safe(path);
+          await rmdir(path);
+        }
+      } else await quarantine(stage, 'duplicate-upload');
+    } catch {
+      await quarantine(stage, 'duplicate-upload');
+    }
+    if (receipts.size >= 512) receipts.delete(receipts.keys().next().value);
+    receipts.set(meta.id, item.id);
+    activity.delete(meta.id);
+  }
+  // 先按原件类型、长度和摘要缩小范围，绝不按文件名、封面或便携包内层 PKG 匹配。
+  // 可能相同的条目在锁外流式复核；重新入锁后读取最新清单并再次核对文件身份。
+  function duplicateCheck(signal) {
+    const checked = new Map();
+    return async (s, stage, meta) => {
+      checkAbort(signal);
+      const kind = isSceneMime(meta.mime) ? 'scene' : meta.mime.startsWith('video/') ? 'video' : 'image';
+      const candidates = s.items.filter(
+        item =>
+          !item.unavailable &&
+          !item.needsRecheck &&
+          item.kind === kind &&
+          item.mime === meta.mime &&
+          (item.bytes === undefined || item.bytes === meta.bytes) &&
+          (!item.sha256 || item.sha256 === meta.sha256)
+      );
+      const current = candidates.findIndex(item => item.id === s.fixedId);
+      if (current > 0) candidates.unshift(...candidates.splice(current, 1));
+      const key = item =>
+        JSON.stringify([meta.sha256, meta.bytes, meta.mime, item.id, item.propertyFile, item.sceneRevision]);
+      for (const item of candidates) {
+        if (!checked.has(key(item))) {
+          throw new PendingPackageCheck(async () => {
+            for (const candidate of candidates) {
+              const id = key(candidate);
+              if (checked.has(id)) {
+                if (checked.get(id)) break;
+                continue;
+              }
+              checkAbort(signal);
+              const files = new Map();
+              // 旧清单可能没有摘要或字节数：用本次原件的实际值核对其磁盘内容，不回写历史记录。
+              const expected = { ...candidate, bytes: meta.bytes, sha256: meta.sha256 };
+              const valid = await store.verifyFiles(expected, undefined, files, false, { reuse: true, signal })
+                .catch(error => {
+                  checkAbort(signal);
+                  if (error.code === 'UPDATE_REQUIRED') throw error;
+                  if (['EACCES', 'EPERM', 'EBUSY', 'EMFILE', 'ENFILE', 'EIO', 'ETIMEDOUT'].includes(error.code))
+                    fail('现有素材暂时无法校验，请稍后重试。', 409, 'MEDIA_BUSY');
+                  return false;
+                });
+              checked.set(id, valid ? files : null);
+              if (valid) break;
+            }
+          });
+        }
+        const files = checked.get(key(item));
+        if (!files) continue;
+        for (const [file, identity] of files) {
+          await safe(file);
+          const now = await stat(file).catch(() => null);
+          if (!now || !sameIdentity(identity, fileIdentity(now)))
+            fail('现有素材在核验中发生变化，请重新导入。', 409, 'MEDIA_CHANGED');
+        }
+        checkAbort(signal);
+        await retireDuplicate(stage, meta, item);
+        return item;
+      }
+      return null;
+    };
+  }
   async function touchUpload(id) {
     const previous = activity.get(id),
       now = Date.now();
-    if (previous === undefined || now - previous < 60000) return;
-    activity.set(id, now);
+    if (!previous || now - previous.lastActive < 60000) return;
+    previous.lastActive = now;
     await locked(async () => {
       if (!activity.has(id)) return;
       const record = join(directory, 'pending', id, 'upload.json');
       const meta = await readJson(record);
-      if (meta.id === id && meta.ownerId === uploadOwner && meta.ownerPid === process.pid)
+      if (meta.id === id && meta.ownerId === uploadOwner && meta.ownerPid === process.pid) {
         await atomic(record, { ...meta, lastActive: now });
+        await rememberTemporary(id, record);
+      }
     });
   }
   async function sweepPending({ closing = false, inUse = () => false } = {}) {
@@ -115,7 +234,7 @@ export function createLibraryImport(store) {
         return false;
       const own = meta.ownerId === uploadOwner && meta.ownerPid === process.pid;
       if (!own && running(meta.ownerPid)) return false;
-      if (!(own && closing) && Date.now() - Math.max(meta.lastActive, activity.get(id) || 0) < graceMs) return false;
+      if (!(own && closing) && Date.now() - Math.max(meta.lastActive, activity.get(id)?.lastActive || 0) < graceMs) return false;
       try {
         const lock = join(stage, 'scene-preparation.lock');
         await lstat(lock);
@@ -152,6 +271,7 @@ export function createLibraryImport(store) {
         415,
         'UNSUPPORTED_MEDIA'
       );
+    if (isSceneMime(mime)) requireSceneAccess(root);
     if (length !== undefined && (!Number.isSafeInteger(length) || length < 0)) fail('素材大小无效。');
     if (length > MAX_MEDIA_BYTES) fail('单个素材不能超过 1 GB。', 413, 'MEDIA_TOO_LARGE');
     if (activeUploads.has(id)) fail('该素材正在上传，请勿重复提交。', 409, 'UPLOAD_IN_PROGRESS');
@@ -171,7 +291,7 @@ export function createLibraryImport(store) {
       size = 0;
     const hash = createHash('sha256');
     try {
-      if ((await read())?.items.some(item => item.id === id))
+      if (receipts.has(id) || (await read())?.items.some(item => item.id === id))
         fail('该上传编号已完成导入，请重新选择素材。', 409, 'UPLOAD_EXISTS');
       await ensure(dirname(stage));
       await safe(stage);
@@ -199,6 +319,7 @@ export function createLibraryImport(store) {
       if (length !== undefined && size !== length) fail('素材未完整传入，请重试。', 400, 'INCOMPLETE_UPLOAD');
       await handle.close();
       handle = null;
+      const sha256 = hash.digest('hex');
       await atomic(join(stage, 'upload.json'), {
         id,
         ...owner,
@@ -206,15 +327,20 @@ export function createLibraryImport(store) {
         name: String(name || '未命名素材').slice(0, 240),
         mime,
         bytes: size,
-        sha256: hash.digest('hex'),
+        sha256,
         createdAt: Date.now()
       });
       if (job.cancelled) fail('导入已取消。', 409, 'UPLOAD_CANCELLED');
-      activity.set(id, Date.now());
+      activity.set(id, { lastActive: Date.now(), sha256, files: new Map() });
+      await rememberTemporary(id, path);
+      await rememberTemporary(id, join(stage, 'upload.json'));
       return { id, bytes: size, ...(isSceneMime(mime) ? { kind: 'scene' } : {}) };
     } catch (error) {
       if (handle) await handle.close();
-      if (created) await quarantine(stage, 'failed-upload');
+      if (created) {
+        activity.delete(id);
+        await quarantine(stage, 'failed-upload');
+      }
       throw error;
     } finally {
       activeUploads.delete(id);
@@ -222,6 +348,7 @@ export function createLibraryImport(store) {
     }
   }
   async function sceneRecord(base, { verify = false, signal, item, checkManifest } = {}) {
+    requireSceneAccess(root);
     const sceneRoot = join(base, 'scene');
     // 属性、清单互不依赖。拿到清单后即可核验原包，无需等待纹理逐项检查完。
     const [value, properties] = await Promise.all([
@@ -345,6 +472,7 @@ export function createLibraryImport(store) {
     return files;
   }
   async function recoverStoredScene(base, original) {
+    requireSceneAccess(root);
     const dir = join(base, 'native-cache', 'restored'),
       path = join(dir, 'scene.pkg');
     await safe(path);
@@ -373,12 +501,16 @@ export function createLibraryImport(store) {
       if (!published) await quarantine(staging, 'native-scene-restore');
     }
   }
-  function checkSceneOwner(meta) {
-    if (isSceneMime(meta?.mime) && meta.ownerId && meta.ownerId !== uploadOwner && running(meta.ownerPid))
-      fail('这个场景仍由另一设置窗口导入。', 409, 'UPLOAD_IN_PROGRESS');
+  function checkUploadOwner(meta) {
+    if (meta?.ownerId && meta.ownerId !== uploadOwner && running(meta.ownerPid))
+      fail('这份素材仍由另一设置窗口导入。', 409, 'UPLOAD_IN_PROGRESS');
   }
-  async function prepareScene(id, { signal, onProgress = () => {}, onInteractions = () => {}, project } = {}) {
+  async function prepareScene(
+    id,
+    { signal, onProgress = () => {}, onInteractions = () => {}, project, allowReuse = false } = {}
+  ) {
     if (!ID.test(id)) fail('无效上传编号。');
+    requireSceneAccess(root);
     if (activeUploads.has(id)) fail('原素材尚未上传完成。', 409, 'UPLOAD_IN_PROGRESS');
     if (activeScenePreparations.has(id)) fail('该场景正在准备。', 409, 'UPLOAD_IN_PROGRESS');
     const controller = new AbortController();
@@ -400,11 +532,23 @@ export function createLibraryImport(store) {
     try {
       checkAbort(controller.signal);
       // 与回收共用短锁。只交接上传归属与准备标记，解包和渲染留在锁外。
-      const meta = await locked(async () => {
+      const findDuplicate = duplicateCheck(controller.signal);
+      const meta = await lockedWithPackageChecks(store, async () => {
+        const s = allowReuse ? (await read()) || defaults() : null;
+        if (s && receipts.has(id)) {
+          const prior = committedItem(s, id);
+          if (prior?.kind === 'scene') return { reused: true, item: prior };
+        }
         const meta = await readJson(join(stage, 'upload.json'));
-        checkSceneOwner(meta);
+        checkUploadOwner(meta);
         if (meta.receiving || meta.id !== id || !isSceneMime(meta.mime)) fail('这不是已上传的场景包。');
         await requirePreparationFinished(stage);
+        if (s) {
+          await validateUpload(stage, meta);
+          const item = await findDuplicate(s, stage, meta);
+          if (item) return { reused: true, item };
+        }
+        checkAbort(controller.signal);
         await safe(preparationLock);
         try {
           await mkdir(preparationLock);
@@ -420,9 +564,20 @@ export function createLibraryImport(store) {
           Object.assign(meta, { ownerId: uploadOwner, ownerPid: process.pid, lastActive: Date.now() });
           await atomic(join(stage, 'upload.json'), meta);
         }
-        activity.set(id, Date.now());
+        activity.set(id, { ...activity.get(id), lastActive: Date.now() });
         return meta;
       });
+      if (meta.reused && !ownsLock) {
+        // 复用已发布的互动报告，不再启动原版引擎渲染，也不覆盖用户的场景选项。
+        let interactionReport;
+        try {
+          const record = await readJson(join(directory, 'items', meta.item.id, 'scene', 'interactions.json'));
+          if (record.version === catalogVersion && record.hash === meta.item.sha256 && Array.isArray(record.entries))
+            interactionReport = summarizeInteractions(record.entries);
+        } catch {}
+        if (interactionReport) onInteractions(interactionReport);
+        return { ...meta, interactionReport };
+      }
       const path = join(stage, 'original' + MIME.get(meta.mime));
       await safe(path);
       const before = await stat(path),
@@ -516,6 +671,7 @@ export function createLibraryImport(store) {
         }
         await quarantine(sceneRoot, 'stale-scene-cache');
       }
+      requireSceneAccess(root);
       let normalized, interactions, nativePkgBytes;
       if (meta.mime === SCENE_PKG_MIME) {
         const info = await inspectNativeFile(path, true, controller.signal);
@@ -549,6 +705,7 @@ export function createLibraryImport(store) {
           const files = recoverFiles(normalized);
           await ensure(sceneRoot);
           await writeNativePackage(join(sceneRoot, 'native.pkg'), files);
+          await rememberTemporary(id, join(sceneRoot, 'native.pkg'));
           const pkg = await readFile(join(sceneRoot, 'native.pkg')),
             info = inspectNativePackage(pkg);
           nativePkgBytes = pkg.length;
@@ -576,6 +733,7 @@ export function createLibraryImport(store) {
         await ensure(dirname(assetPath));
         await safe(assetPath);
         await writeFile(assetPath, bytes, { flag: 'wx' });
+        await rememberTemporary(id, assetPath);
       }
       await atomic(join(sceneRoot, 'manifest.json'), normalized.manifest);
       interactions ??= normalized.interactions ?? [];
@@ -595,6 +753,10 @@ export function createLibraryImport(store) {
         nativePkgBytes
       });
       checkAbort(controller.signal);
+      for (const name of ['manifest.json', 'interactions.json', 'compatibility.json', 'preparation.json'])
+        await rememberTemporary(id, join(sceneRoot, name));
+      if (propertyRecord) await rememberTemporary(id, propertyPath(stage));
+      if (propertyRecord?.workshopId) await rememberTemporary(id, join(stage, 'scene-values.json'));
       const result = await sceneRecord(stage, { signal: controller.signal }),
         main = scenePosterAsset(result.manifest);
       onProgress({ stage: 'awaiting-cover', completed: result.assets.length, total: result.assets.length });
@@ -692,16 +854,21 @@ export function createLibraryImport(store) {
     }
     if (activeUploads.has(id) || activeScenePreparations.has(id))
       fail('原素材尚未准备完成。', 409, 'UPLOAD_IN_PROGRESS');
+    const findDuplicate = duplicateCheck();
     return lockedWithPackageChecks(store, async failures => {
       const s = (await read()) || defaults(),
-        existing = s.items.find(item => item.id === id);
+        existing = committedItem(s, id);
       if (existing) return existing;
       const stage = join(directory, 'pending', id),
         meta = await readJson(join(stage, 'upload.json')),
         destination = join(directory, 'items', id);
       if (meta.receiving || meta.id !== id || !MIME.has(meta.mime)) fail('上传记录无效，请重新导入。');
-      checkSceneOwner(meta);
-      if (isSceneMime(meta.mime)) await requirePreparationFinished(stage);
+      checkUploadOwner(meta);
+      if (isSceneMime(meta.mime)) {
+        requireSceneAccess(root);
+        await requirePreparationFinished(stage);
+      }
+      await validateUpload(stage, meta);
       let scene = isSceneMime(meta.mime) ? await sceneRecord(stage, { verify: true }) : null;
       let moved = false,
         committed = false;
@@ -758,6 +925,9 @@ export function createLibraryImport(store) {
             fail('导入中内部 PKG 缺失或内容已变化，请重新导入。', 409, 'SCENE_SOURCE_CHANGED');
           }
         }
+        // 完整保留场景提交前的原包与内层 PKG 核验。跨窗口并发时在发布的同一把锁下兜底。
+        const duplicate = await findDuplicate(s, stage, meta);
+        if (duplicate) return duplicate;
         await safe(join(stage, 'poster'));
         await writeFile(join(stage, 'poster'), poster, { flag: 'wx' });
         if (thumbnail) {
@@ -841,12 +1011,13 @@ export function createLibraryImport(store) {
     }
     return locked(async () => {
       const s = await read();
-      if (s?.items.some(item => item.id === id)) return { ok: true, committed: true };
+      const existing = committedItem(s, id);
+      if (existing) return { ok: true, committed: true, ...(existing.id !== id ? { itemId: existing.id } : {}) };
       const stage = join(directory, 'pending', id);
       const meta = await readJson(join(stage, 'upload.json')).catch(error => {
         if (error.code !== 'ENOENT') throw error;
       });
-      checkSceneOwner(meta);
+      checkUploadOwner(meta);
       await requirePreparationFinished(stage);
       await quarantine(stage, 'unfinished-import');
       activity.delete(id);
