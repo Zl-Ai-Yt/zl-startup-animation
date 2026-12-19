@@ -1,4 +1,5 @@
 import { createStartupGate } from './startup-gate.mjs';
+import { createClosingGate } from './closing-gate.mjs';
 import defaults from '../shared/defaults.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -102,5 +103,5 @@ export async function buildInjection(root, options = {}) {
     : '{}';
   // The payload (mostly contour coordinates) is sent as one JSON string: ChatGPT's page
   // parses JSON.parse input about twice as fast as an equivalent object literal.
-  return `(${installRenderer.toString()})(JSON.parse(${JSON.stringify(JSON.stringify(payload))}),${mount},${mediaPlayback.createMediaHost.toString()},${scene},${options.applyOnly ? 'null' : createStartupGate.toString()})`;
+  return `(${installRenderer.toString()})(JSON.parse(${JSON.stringify(JSON.stringify(payload))}),${mount},${mediaPlayback.createMediaHost.toString()},${scene},${options.applyOnly ? 'null' : createStartupGate.toString()},${options.applyOnly ? 'null' : createClosingGate.toString()})`;
 }

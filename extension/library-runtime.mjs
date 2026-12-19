@@ -129,7 +129,7 @@ export async function notifyLibraryRuntimes(root) {
   return { applied: count > 0 && errors.length === 0, count, errors };
 }
 
-export async function createLibraryRuntime({ root, buildInjection, store = createLibraryStore(root) }) {
+export async function createLibraryRuntime({ root, buildInjection, store = createLibraryStore(root), updates = null }) {
   const id = randomUUID(),
     token = randomBytes(32).toString('hex'),
     directory = join(root, 'Windows', 'library-runtime');
@@ -306,6 +306,7 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
     return result;
   }
   async function clearLayer() {
+    dropEntry();
     if (!client || closed) return;
     await client.call('Runtime.evaluate', {
       expression: `(()=>{const e=globalThis.__zlPreludeWindowsExtension;if(e?.status().librarySessionId===${JSON.stringify(id)})e.dispose();})()`,
@@ -319,6 +320,7 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
       const renewScene = !!selection.scene && client && client !== currentClient;
       if (client !== currentClient) {
         if (client && !client.closed) throw new Error('重连只能在原窗口连接关闭后进行。');
+        dropEntry();
         clearTimeout(lostTimer);
         lostTimer = null;
         if (renewScene) await sceneResources.detach();
@@ -416,6 +418,7 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
             await clearLayer();
             return { applied: false, error: '设置已变化，旧画面已清空。' };
           }
+          queueEntry();
           // The next document should start with the newly selected poster.
           refreshEarlySkin(client).catch(() => {});
           if (status.scene?.error)
@@ -436,7 +439,8 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
       throw new Error('新素材准备超时，旧背景已清空。');
     });
   }
-  async function ready(state) {
+  async function ready(state, checked = client) {
+    const ownerGeneration = generation;
     if (closed) return { retained: false };
     if (!state?.ready) throw new Error('素材尚未就绪，轮换队列保持原样。');
     if (state.librarySessionId !== id) {
@@ -444,6 +448,10 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
       return { retained: false };
     }
     const current = await store.getState();
+    // Record the verified original opening before a simultaneous settings save
+    // can switch this layer. This only grants the next scheduled heartbeat;
+    // ready() never initiates update I/O, nor does an applyOnly layer grant it.
+    observeOpening(checked, state, ownerGeneration);
     if ((current.revision ?? 0) !== selection.revision) {
       await switchNow();
       retain(client);
@@ -457,6 +465,7 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
     if (state.scene?.error && !hasPoster) await selection.rollback();
     else await selection.commit();
     retain(client);
+    queueEntry();
     return { retained: true };
   }
   const server = createServer(async (request, response) => {
@@ -482,9 +491,114 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
       response.end(JSON.stringify({ applied: false, error: error.message }));
     }
   });
+  // Only a verified installed session opts in. Neither a preview, a switched
+  // background nor a reconnect alone can start a check. Keep all update I/O
+  // outside the connection watchdog and off the startup/animation critical path.
+  const life = new AbortController();
+  let updater, pollPending = false, completedOpening = false, nextPoll = 0;
+  // The optional extra entry is separate from notification/auto-check policy.
+  // A restored background has no new reveal signal; it can inherit eligibility
+  // only from this same owner's previously completed, revealed opening.
+  let entry = null, entryTimer, refreshingEntry = false, revealedOpening = false;
+  function dropEntry() {
+    clearTimeout(entryTimer);
+    entry?.dispose();
+    entry = null;
+  }
+  async function refreshEntry(checked, state) {
+    if (typeof updates?.openCenter !== 'function' || refreshingEntry) return;
+    const ticket = generation;
+    const active = () => !closed && checked === client && !checked?.closed && ownsLayer && generation === ticket;
+    if (!checked || !active()) return;
+    refreshingEntry = true;
+    try {
+      const { entryReady, entryLevel, attachUpdateEntry } = await import('./update-entry-runtime.mjs');
+      const restored = sourceApplyOnly && revealedOpening;
+      if (!active()) return;
+      if (!entryReady(state, id, restored)) { dropEntry(); return; }
+      if (!sourceApplyOnly) revealedOpening = true;
+      if (!updater) {
+        const { createUpdateService } = await import('./update/service.mjs');
+        if (!active()) return;
+        updater ??= createUpdateService(root);
+      }
+      const level = entryLevel(await updater.status());
+      if (!active()) return;
+      if (entry && !entry.closed && entry.client === checked) await entry.refresh(level);
+      else {
+        dropEntry();
+        const mounted = await attachUpdateEntry({ client: checked, active, id, restored, level,
+          open: updates.openCenter });
+        if (active()) entry = mounted;
+        else mounted?.dispose();
+      }
+    } catch { if (active()) dropEntry(); }
+    finally { refreshingEntry = false; }
+  }
+  function queueEntry() {
+    if (typeof updates?.openCenter !== 'function' || closed || !client || !ownsLayer) return;
+    clearTimeout(entryTimer);
+    const checked = client;
+    entryTimer = setTimeout(async () => {
+      if (closed || client !== checked || checked.closed || !ownsLayer) return;
+      try {
+        const reply = await checked.call('Runtime.evaluate', {
+          expression: 'globalThis.__zlPreludeWindowsExtension?.status()', returnByValue: true
+        }, 2500);
+        if (!reply.exceptionDetails) await refreshEntry(checked, reply.result?.value);
+      } catch { /* next heartbeat can retry; never disrupt playback */ }
+    }, sourceApplyOnly ? 500 : 7000);
+    entryTimer.unref?.();
+  }
+  function currentOwner(checked, ticket) {
+    return !!checked && !closed && checked === client && !checked.closed && ownsLayer && generation === ticket;
+  }
+  function completeLayer(status) {
+    return status?.librarySessionId === id && status.ready === true && status.completed === true &&
+      status.phase === 'complete' && status.overlay === false &&
+      status.libraryRevision === selection.revision && status.librarySelectionId === (selection.selectionId ?? null);
+  }
+  function observeOpening(checked, status, ticket) {
+    if (updates && !sourceApplyOnly && currentOwner(checked, ticket) && completeLayer(status) && status.windowRevealed === true)
+      completedOpening = true;
+  }
+  async function pollUpdates(checked, status, ticket) {
+    const active = () => currentOwner(checked, ticket);
+    if (!updates || !active() || !completeLayer(status)) return;
+    observeOpening(checked, status, ticket);
+    // applyOnly has no reveal signal. Inherit qualification only from a real,
+    // completed opening of this same runtime; don't reset its poll schedule.
+    if (!completedOpening || (!sourceApplyOnly && status.windowRevealed !== true)) return;
+    if (pollPending || Date.now() < nextPoll) return;
+    pollPending = true;
+    nextPoll = Date.now() + 5 * 60000;
+    try {
+      if (!updater) {
+        const { createUpdateService } = await import('./update/service.mjs');
+        if (!active()) return;
+        updater ??= createUpdateService(root);
+      }
+      const view = await updater.check();
+      if (!active() || !view.automatic || view.level === 'none' || view.skipped || view.snoozeUntil) return;
+      let notify = updates.notify;
+      if (!notify && process.platform === 'win32') {
+        const { supportsLocalNotice, showLocalNotice } = await import('./update/notice.mjs');
+        if (supportsLocalNotice(root)) notify = notice => showLocalNotice(root, notice, life.signal);
+      }
+      if (notify && active()) {
+        const notice = await updater.takeNotice();
+        if (notice && active()) await notify(notice);
+      }
+    } finally {
+      pollPending = false;
+    }
+  }
   async function close() {
     if (closed) return;
     closed = true;
+    life.abort();
+    dropEntry();
+    updater?.close();
     ++generation;
     clearInterval(heartbeat);
     clearTimeout(lostTimer);
@@ -521,25 +635,30 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
     heartbeat = setInterval(async () => {
       // A closed page connection is handled by attachAnimation's retry or the lost-page grace period.
       if (!client || closed || client.closed) return;
-      const checked = client;
+      const checked = client, ticket = generation;
       try {
         const r = await checked.call(
           'Runtime.evaluate',
           { expression: 'globalThis.__zlPreludeWindowsExtension?.status()', returnByValue: true },
           5000
         );
-        if (closed || client !== checked || checked.closed) return;
+        if (closed || client !== checked || checked.closed || ticket !== generation) return;
         const owner = r.result?.value?.librarySessionId;
         if (owner === id || !ownsLayer) {
           missedHeartbeats = 0;
+          if (updates && owner === id) {
+            void refreshEntry(checked, r.result.value).catch(() => {});
+            void pollUpdates(checked, r.result.value, ticket).catch(() => {});
+          } else dropEntry();
           return;
         }
+        dropEntry();
         if (typeof owner === 'string' && owner) {
           await close();
           return;
         }
       } catch {
-        if (closed || client !== checked || checked.closed) return;
+        if (closed || client !== checked || checked.closed || ticket !== generation) return;
       }
       // A throttled page can miss a probe while the window is covered. Revalidate
       // through the normal page-replacement path after repeated misses.

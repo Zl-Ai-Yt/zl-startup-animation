@@ -1,3 +1,4 @@
+import { requireSceneAccess } from './update/guards.mjs';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, open, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
@@ -84,6 +85,7 @@ export function createNativeWindowPreview({
         const title = 'ZL-Prelude-Windows-Preview-' + randomUUID().replaceAll('-', '');
         try {
           if (item.kind === 'scene') {
+            requireSceneAccess(library.root);
             const base = join(library.directory, 'native-window-preview');
             await library.safe(base);
             await mkdir(base, { recursive: true });
@@ -137,6 +139,7 @@ export function createNativeWindowPreview({
           if (disposed) throw previewError('设置窗口正在关闭。', 'NATIVE_WINDOW_CLOSED', 503);
           // Even a timed-out CLI may have dispatched. Retain this title and staging
           // until it can be addressed by the matching close command.
+          if (item.kind === 'scene') requireSceneAccess(library.root);
           launchAttempted = true;
           active = { title, exe, stage };
           await run(exe, [

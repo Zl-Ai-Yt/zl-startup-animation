@@ -31,15 +31,13 @@ export function validateAppProfile(value) {
   } catch {
     fail('page.excludeRoutes is not a valid regular expression');
   }
-  // App elements extension/wallpaper.css styles; tools/compat-check.mjs verifies them.
-  if (!Array.isArray(page.skinHooks) || !page.skinHooks.every(text)) fail('page.skinHooks must list selectors');
   if (!text(value.displayName) || !text(value.mediaUrlPrefix)) fail('displayName and mediaUrlPrefix are required');
   if (!URL.canParse(value.mediaUrlPrefix) || !value.mediaUrlPrefix.endsWith('/'))
     fail('mediaUrlPrefix must be an absolute URL ending in "/"');
   return Object.freeze({
     ...value,
     package: Object.freeze({ ...pkg }),
-    page: Object.freeze({ ...page, skinHooks: Object.freeze([...page.skinHooks]) })
+    page: Object.freeze({ ...page })
   });
 }
 
