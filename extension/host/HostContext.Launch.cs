@@ -407,6 +407,7 @@ namespace ZLPreludeWindows {
                         hello.Add("nativeCover", options.Cover); hello.Add("windowState", true);
                         // The host also pushes {"event":"revealed"} when the window is revealed.
                         hello.Add("revealEvents", true);
+                        hello.Add("placementEvents", true);
                         hello.Add("updateNotice", true);
                         hello.Add("updateCenter", true);
                         lock (runnerWriteGate) {
@@ -452,6 +453,12 @@ namespace ZLPreludeWindows {
                                 } else if (action == "update-notice") {
                                     if (!empty) throw new InvalidOperationException("Invalid version notice.");
                                     result = HandleUpdateNotice(request);
+                                } else if (action == "bounds-chat") {
+                                    int serial = GetInt(request, "serial");
+                                    if (!empty || request.Count != 7 || serial <= 0)
+                                        throw new InvalidOperationException("Invalid placement confirmation.");
+                                    ui.Post(_ => ConfirmPlacement(serial), null);
+                                    result = true;
                                 } else if (action == "target-state") {
                                     if (!empty) throw new InvalidOperationException("Invalid window state request.");
                                     result = TargetState();

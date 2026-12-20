@@ -21,9 +21,9 @@ using Microsoft.Win32.SafeHandles;
 [assembly: System.Reflection.AssemblyTitle("ZL-Prelude-Windows Launcher")]
 [assembly: System.Reflection.AssemblyProduct("ZL-Prelude-Windows")]
 [assembly: System.Reflection.AssemblyCompany("Zl-Ai-Yt")]
-[assembly: System.Reflection.AssemblyVersion("1.1.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.1.2.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.1.2")]
+[assembly: System.Reflection.AssemblyVersion("1.1.3.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.3.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.1.3")]
 
 namespace ZLPreludeWindows {
     static class Program {
