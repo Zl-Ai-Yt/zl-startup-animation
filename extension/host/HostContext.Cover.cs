@@ -83,11 +83,52 @@ namespace ZLPreludeWindows {
             } catch (Exception) { return false; }
         }
 
+        // UI thread only. The renderer never supplies coordinates or a handle.
+        bool PlacementTarget(IntPtr window) {
+            return coverRevealed && !workerDone && !options.CoverTest && launchPid > 0 &&
+                window != IntPtr.Zero && window == targetWindow && Native.GetForegroundWindow() == window &&
+                IsCandidate(window, true);
+        }
+
+        void CancelPlacement() {
+            movingWindow = pendingWindowSave = IntPtr.Zero;
+            placementSerial = placementSerial == int.MaxValue ? 1 : placementSerial + 1;
+        }
+
+        void RequestPlacement(IntPtr window, string stage) {
+            if (stage != "begin") {
+                if (!Native.FrameBounds(window, out pendingFrame)) return;
+                pendingWindowSave = window;
+            }
+            var probe = new Dictionary<string, object> { { "stage", stage }, { "serial", placementSerial } };
+            ThreadPool.QueueUserWorkItem(_ => PushEvent("bounds-probe", probe));
+        }
+
+        void OnMove(uint type, IntPtr window) {
+            if (type == MoveStart) {
+                CancelPlacement();
+                if (!PlacementTarget(window)) return;
+                movingWindow = window;
+                RequestPlacement(window, "begin");
+            } else if (window == movingWindow) {
+                movingWindow = IntPtr.Zero;
+                if (PlacementTarget(window)) RequestPlacement(window, "end");
+            }
+        }
+
+        void ConfirmPlacement(int serial) {
+            if (serial != placementSerial || pendingWindowSave == IntPtr.Zero) return;
+            IntPtr window = pendingWindowSave;
+            CancelPlacement();
+            if (PlacementTarget(window)) RecordWindowBounds(window);
+        }
+
         void RecordWindowBounds(IntPtr window) {
             try {
                 if (runtimeDirectory == null || window == IntPtr.Zero || !Native.IsWindow(window) || !Native.IsWindowVisible(window) || Native.IsIconic(window)) return;
                 Native.Rect rect;
-                if (!Native.FrameBounds(window, out rect) || rect.Right - rect.Left < 320 || rect.Bottom - rect.Top < 240) return;
+                if (!Native.FrameBounds(window, out rect) || !rect.Equals(pendingFrame) ||
+                    rect.Right - rect.Left < 320 || rect.Bottom - rect.Top < 240) return;
                 var values = new Dictionary<string, object>();
                 values.Add("version", 1); values.Add("left", rect.Left); values.Add("top", rect.Top); values.Add("right", rect.Right); values.Add("bottom", rect.Bottom);
                 values.Add("maximized", Native.IsZoomed(window)); values.Add("dpi", (int)Math.Round(WindowScale(window) * 96));
@@ -97,6 +138,7 @@ namespace ZLPreludeWindows {
                 File.WriteAllText(temporary, record, new UTF8Encoding(false));
                 if (File.Exists(path)) File.Replace(temporary, path, null); else File.Move(temporary, path);
                 lastBoundsRecord = record;
+                haveBounds = true;
             } catch (Exception) { }
         }
 
@@ -104,6 +146,8 @@ namespace ZLPreludeWindows {
             if (processHook != IntPtr.Zero) return;
             const uint flags = 0x0002; // WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS
             processHook = Native.SetWinEventHook(EventCreate, EventHide, IntPtr.Zero, windowEvents, (uint)pid, 0, flags);
+            moveHook = Native.SetWinEventHook(MoveStart, MoveEnd, IntPtr.Zero, windowEvents, (uint)pid, 0, flags);
+            if (moveHook == IntPtr.Zero) Trace("move hook unavailable");
             if (cover != null && !releaseCover) {
                 locationHook = Native.SetWinEventHook(EventLocation, EventLocation, IntPtr.Zero, windowEvents, (uint)pid, 0, flags);
                 TrackTargetWindow();
@@ -111,6 +155,8 @@ namespace ZLPreludeWindows {
         }
 
         void Unhook() {
+            CancelPlacement();
+            if (moveHook != IntPtr.Zero) { Native.UnhookWinEvent(moveHook); moveHook = IntPtr.Zero; }
             if (locationHook != IntPtr.Zero) { Native.UnhookWinEvent(locationHook); locationHook = IntPtr.Zero; }
             if (processHook != IntPtr.Zero) { Native.UnhookWinEvent(processHook); processHook = IntPtr.Zero; }
         }
@@ -118,6 +164,9 @@ namespace ZLPreludeWindows {
         void OnWindowEvent(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId, uint thread, uint time) {
             if (objectId != 0 || childId != 0 || window == IntPtr.Zero) return;
             try {
+                if (eventType == MoveStart || eventType == MoveEnd) { OnMove(eventType, window); return; }
+                if ((eventType == EventHide || eventType == EventDestroy) &&
+                    (window == movingWindow || window == pendingWindowSave)) CancelPlacement();
                 if (eventType == EventLocation) { if (window == targetWindow && cover != null && (!releaseCover || NormalHandoff)) TrackTargetWindow(); return; }
                 if (window == previousTarget && (eventType == EventHide || eventType == EventDestroy)) {
                     // The window the new target replaced has gone: its fade starts now.
@@ -152,6 +201,7 @@ namespace ZLPreludeWindows {
                 // that happened to show first must not keep the cover to itself.
                 if (window != targetWindow && IsCandidate(window, true) &&
                     (targetWindow == IntPtr.Zero || !Native.IsWindowVisible(targetWindow) || Area(window) * 10 >= Area(targetWindow) * 9)) {
+                    CancelPlacement();
                     previousTarget = targetWindow != IntPtr.Zero && Native.IsWindowVisible(targetWindow) ? targetWindow : IntPtr.Zero;
                     targetWindow = window; Trace("target adopted 0x" + window.ToString("x") + " " + Describe(window));
                 }
@@ -454,7 +504,8 @@ namespace ZLPreludeWindows {
             coverRevealed = true; Mark("coverReleasedMs");
             if (targetShownAt > 0) MarkRevealed();
             ReleaseStartupLock(); // the next click may now activate the running ChatGPT
-            if (launchPid > 0 && !options.CoverTest) RecordWindowBounds(targetWindow);
+            // Native reveal can precede login or a window replacement. It is
+            // not a chat placement signal; keep the last known record intact.
             lock (gate) { timings["coverReleaseReason"] = releaseReason ?? "runner-ended"; timings["coverDarkChecks"] = confirmAttempts; }
             if (locationHook != IntPtr.Zero) { Native.UnhookWinEvent(locationHook); locationHook = IntPtr.Zero; }
         }

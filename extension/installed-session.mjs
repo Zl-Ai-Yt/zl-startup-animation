@@ -13,7 +13,7 @@ export function createParentHost(input = process.stdin, output = process.stdout)
   const pending = new Map(),
     lateNotices = new Set(),
     // Events the host pushes without a request (protocol flag revealEvents).
-    eventNames = new Set(['revealed']),
+    eventNames = new Set(['revealed', 'bounds-probe']),
     eventHandlers = new Map();
   let resolveReady, rejectReady;
   const ready = new Promise((resolvePromise, reject) => {
@@ -76,6 +76,7 @@ export function createParentHost(input = process.stdin, output = process.stdout)
           bootstrap.revealEvents !== true ||
           message.nonce !== bootstrap.nonce ||
           !eventNames.has(message.event) ||
+          (message.event === 'bounds-probe' && bootstrap.placementEvents !== true) ||
           !message.result ||
           typeof message.result !== 'object'
         ) {
@@ -113,7 +114,12 @@ export function createParentHost(input = process.stdin, output = process.stdout)
     if (closed) throw new Error('The verified animation host is disconnected.');
     const isNotice = action === 'update-notice';
     const isCenter = action === 'update-center';
-    if (isCenter) {
+    const placement = action === 'bounds-chat';
+    if (placement) {
+      if (context.placementEvents !== true || appPath !== '' || appId !== '' || port !== 0 ||
+          !Number.isSafeInteger(notice) || notice <= 0 || notice > 2147483647)
+        throw new Error('Invalid placement confirmation.');
+    } else if (isCenter) {
       if (context.updateCenter !== true || appPath !== '' || appId !== '' || port !== 0 || notice !== null)
         throw new Error('Invalid update center request.');
     } else if (isNotice) {
@@ -138,7 +144,7 @@ export function createParentHost(input = process.stdin, output = process.stdout)
         if (!pending.size) input.unref?.();
       }, 15000);
       pending.set(id, { resolve: resolvePromise, reject, timeout: requestTimeout });
-      const extra = isNotice ? { version: notice.version, level: notice.level } : {};
+      const extra = placement ? { serial: notice } : isNotice ? { version: notice.version, level: notice.level } : {};
       output.write(JSON.stringify({ id, nonce: context.nonce, action, appPath, appId, port, ...extra }) + '\n');
     });
   }
@@ -174,17 +180,34 @@ export async function runInstalledSession(args = process.argv.slice(2), override
   const transport = overrides.transport || createParentHost();
   try {
     const bootstrap = await transport.ready;
+    let runtime;
+    if (bootstrap.placementEvents === true && transport.on) {
+      transport.on('bounds-probe', ({ stage, serial }) => {
+        const client = runtime?.client;
+        if (!client || client.closed || runtime.closed || !['seed', 'begin', 'end'].includes(stage) ||
+            !Number.isSafeInteger(serial) || serial < 1 || serial > 2147483647) return;
+        // The binding is installed only on the verified, retained main page.
+        // Both gesture probes must reach the same live renderer instance.
+        const expression = `globalThis.__zlPreludeWindowsExtension?.confirmChatPlacement?.(${JSON.stringify(stage)},${serial})`;
+        client.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 1500)
+          .then(answer => {
+            if (stage !== 'begin' && !runtime.closed && client === runtime.client && !client.closed &&
+                !answer.exceptionDetails && answer.result?.value === true)
+              return transport.call('bounds-chat', '', '', 0, serial);
+          }).catch(() => {}); // Unavailable or replaced pages cannot grant a save.
+      });
+    }
     // The host has already started ChatGPT on bootstrap.port; its "launch" reply reports that start.
     return await (overrides.main || main)(args, {
       installedHost: transport.call,
       ...(args.includes('--installed') && !args.includes('--attach-port') ? {
-        createLibraryRuntime: options => createLibraryRuntime({
+        createLibraryRuntime: async options => (runtime = await createLibraryRuntime({
           ...options,
           updates: { notify: bootstrap.updateNotice === true
             ? notice => transport.call('update-notice', '', '', 0, notice)
             : null,
             openCenter: bootstrap.updateCenter === true ? () => transport.call('update-center') : null }
-        })
+        }))
       } : {}),
       freePort: async () => bootstrap.port,
       log: console.error,

@@ -46,7 +46,12 @@ namespace ZLPreludeWindows {
         // appear the moment the shortcut is clicked, instead of seconds later when ChatGPT
         // creates its window. Safe to delete; it is rebuilt during the next session.
         string runtimeDirectory, lastBoundsRecord;
-        long lastBoundsSample;
+        long lastSeedProbe;
+        bool haveBounds;
+        const uint MoveStart = 0x000A, MoveEnd = 0x000B;
+        IntPtr moveHook, movingWindow, pendingWindowSave;
+        Native.Rect pendingFrame;
+        int placementSerial;
         IntPtr targetWindow, processHook, locationHook;
         Process launchedProcess;
         IntPtr launchForeground;
@@ -88,7 +93,7 @@ namespace ZLPreludeWindows {
 
         internal HostContext(Options options) {
             this.options = options;
-            timings["schema"] = 1; timings["product"] = "ZL-Prelude-Windows"; timings["productVersion"] = "1.1.2"; timings["launcher"] = "native"; timings["packageRoot"] = options.Root;
+            timings["schema"] = 1; timings["product"] = "ZL-Prelude-Windows"; timings["productVersion"] = "1.1.3"; timings["launcher"] = "native"; timings["packageRoot"] = options.Root;
             ui = new WindowsFormsSynchronizationContext();
             SynchronizationContext.SetSynchronizationContext(ui);
             windowEvents = OnWindowEvent;
@@ -140,11 +145,16 @@ namespace ZLPreludeWindows {
             if (fadingCover != null && (workerDone || !ForegroundAllowsCover() ||
                 Now() - coverFadeStartedAt > CoverFadeMs + 100)) FinishFade();
             if (coverRevealed && !workerDone && monitor.Interval != 1000) monitor.Interval = 1000;
-            // While the session runs, remember where the user keeps the ChatGPT window.
-            if (coverRevealed && !workerDone && launchPid > 0 && !options.CoverTest && Now() - lastBoundsSample >= 2000) {
-                lastBoundsSample = Now();
-                IntPtr window = targetWindow != IntPtr.Zero && Native.IsWindow(targetWindow) && Native.IsWindowVisible(targetWindow) ? targetWindow : FindTargetWindow();
-                if (window != IntPtr.Zero) RecordWindowBounds(window);
+            // A fresh installation may seed its first verified chat rectangle.
+            // Never use the periodic sampler to overwrite a remembered position.
+            if (!haveBounds && coverRevealed && !workerDone && launchPid > 0 && !options.CoverTest &&
+                movingWindow == IntPtr.Zero && Now() - lastSeedProbe >= 2000) {
+                lastSeedProbe = Now();
+                if (File.Exists(Path.Combine(runtimeDirectory, "window-bounds.json"))) haveBounds = true;
+                else if (PlacementTarget(targetWindow)) {
+                    CancelPlacement();
+                    RequestPlacement(targetWindow, "seed");
+                }
             }
             if (!workerDone) return;
             CloseUpdateNotice();

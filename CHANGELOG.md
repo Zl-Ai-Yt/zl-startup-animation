@@ -1,5 +1,13 @@
 # 更新日志 · Changelog
 
+## v1.1.3
+
+- **未登录冷启动**　登录页已显示、操作控件可用且页面稳定后，开场动画会自动收拢。聊天页的收拢时机和 Esc 跳过操作保持不变。
+- **聊天窗口位置记忆**　退出登录后，官方客户端仍会将登录窗口居中。自动居中和手动拖动登录窗口都不会覆盖已保存的聊天位置。重新登录后，拖动聊天窗口仍可更新记忆位置。
+
+- **Signed-out startup.** The opening animation closes automatically once the sign-in page is visible, its controls are usable, and the layout is stable. Chat startup timing and the Esc shortcut are unchanged.
+- **Chat window position.** The official client still centers the sign-in window after sign-out. Neither automatic centering nor dragging the sign-in window overwrites the saved chat position. Dragging the chat window after signing back in updates it as usual.
+
 ## v1.1.2
 
 - 升级到 v1.1.2 使用普通更新公告，由用户决定何时安装。v1.1.1 及更早版本不会因本次改动被强制升级。
