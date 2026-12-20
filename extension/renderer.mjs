@@ -934,7 +934,28 @@ export function installRenderer(payload, mount, createMediaHost, sceneDependenci
       contourWorker: frame?.contentWindow?.ZL_PRELUDE_WINDOWS_CONTOUR_WORKER_STATUS ?? null
     };
   }
+  // Keep the proof inside this document. No URL, text, identity or geometry
+  // leaves the page. A navigation or a remount invalidates the gesture.
+  let dragAnchor = null;
+  async function confirmChatPlacement(stage, serial) {
+    if (disposed || phase !== 'complete' || !createClosingGate) return false;
+    const probe = createClosingGate({ shellReadySelector: payload.app?.shellReadySelector });
+    const anchor = probe.chatAnchor();
+    if (stage === 'begin') {
+      dragAnchor = anchor && { serial, anchor };
+      return false;
+    }
+    if (stage === 'end') {
+      const start = dragAnchor;
+      dragAnchor = null;
+      if (start?.serial !== serial || start.anchor !== anchor) return false;
+    } else if (stage !== 'seed') return false;
+    if (!anchor) return false;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return !disposed && phase === 'complete' && probe.chatAnchor() === anchor;
+  }
   window.__zlPreludeWindowsExtension = {
+    confirmChatPlacement,
     dispose,
     setMotionSource,
     openSettings,

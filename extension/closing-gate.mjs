@@ -24,7 +24,7 @@ export function createClosingGate({ shellReadySelector = '[data-app-shell-frame]
   reset();
 
   // Read layout only. Never inspect an input value, message string, URL or screenshot.
-  function inspect() {
+  function inspect(chatOnly = false) {
     if (!document.body || document.body.hasAttribute('data-desktop-starting') || document.readyState === 'loading')
       return null;
     const width = window.innerWidth, height = window.innerHeight;
@@ -74,6 +74,46 @@ export function createClosingGate({ shellReadySelector = '[data-app-shell-frame]
     if (visibleWithin(document, blocker)) return null;
     const root = document.querySelector('#root');
     if (!root) return null;
+    if (visibleWithin(document, '.desktop-switch-loader')) return null;
+    // Desktop uses the same surface for loading, browser handoff and sign-in.
+    // A visible login surface also vetoes stale chat DOM during a transition.
+    const login = '[data-desktop-login-surface]';
+    if (visibleWithin(document, login)) {
+      if (chatOnly || visibleWithin(document, [skeleton, pending, '[role="alert"]',
+          '[data-error]', '[data-testid*="error" i]', '[aria-invalid="true"]'].join(','))) return null;
+      for (const panel of root.querySelectorAll(login)) {
+        const surface = box(panel);
+        if (!surface || surface.width < 64 || surface.height < 48 || panel.closest(excluded)) continue;
+        const title = box(panel.querySelector('h1'));
+        if (!title || title.node.closest(excluded)) continue;
+        // Desktop v2 action buttons, or its alternate sign-in form. The logo
+        // game, cancel/retry and legal links alone are never a login action.
+        const form = panel.querySelector('main form');
+        const email = form?.querySelector('input[type="email"][autocomplete="email"]');
+        const fields = [];
+        if (email && !email.readOnly && usable(email)) fields.push(box(email));
+        const buttons = fields.length ? form.querySelectorAll('button[type="submit"]')
+          : panel.querySelectorAll('button.text-onboarding-body');
+        for (const button of buttons) {
+          const hit = usable(button);
+          if (hit) return [surface, title, hit, ...fields];
+        }
+      }
+      return null;
+    }
+    function usable(node) {
+      if (node.matches(':disabled') || node.closest(excluded) ||
+          node.closest('[data-disabled], [data-loading], [aria-busy="true"]') ||
+          appearance(node).pointerEvents === 'none') return null;
+      const bounds = box(node);
+      if (!bounds || bounds.width < 24 || bounds.height < 16) return null;
+      const [x,y,w,h] = bounds.coords;
+      // The opening itself receives pointer input. Look past only our own
+      // overlay and wait control, never through an application modal.
+      const top = document.elementsFromPoint(x + w / 2, y + h / 2).find(el =>
+        !el.closest('#zl-prelude-windows-extension-overlay, #zl-prelude-windows-closing-wait'));
+      return top && node.contains(top) ? bounds : null;
+    }
     const mainSelector = '[data-app-shell-main-surface]';
     for (const main of root.querySelectorAll(mainSelector)) {
       const shell = main.closest(shellReadySelector);
@@ -168,7 +208,7 @@ export function createClosingGate({ shellReadySelector = '[data-app-shell-frame]
         return false;
       }
       // Compare to the first sample (not the preceding sample) to catch slow drifts.
-      if (!reference || current.some(({ node, coords, opacity }, i) =>
+      if (!reference || reference.length !== current.length || current.some(({ node, coords, opacity }, i) =>
         node !== reference[i].node || Math.abs(opacity - reference[i].opacity) > 0.020001 ||
         coords.some((value, j) => Math.abs(value - reference[i].coords[j]) > 2)
       )) {
@@ -182,5 +222,11 @@ export function createClosingGate({ shellReadySelector = '[data-app-shell-frame]
       return false;
     }
   }
-  return { sample, reset };
+  // Independent of animation time. Do not let a placement probe advance or
+  // reset the opening gate, even when the two overlap.
+  function chatAnchor() {
+    if (document.hidden || !document.hasFocus()) return null;
+    return inspect(true)?.[2]?.node || null;
+  }
+  return { sample, reset, chatAnchor };
 }
