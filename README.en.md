@@ -1,6 +1,6 @@
 <p align="center"><img src="brand/zl-prelude.png" width="96" height="96" alt="ZL-Prelude-Windows"></p>
 
-# ZL-Prelude-Windows v1.1.2
+# ZL-Prelude-Windows v1.1.3
 
 [简体中文](README.md) · **English** · [Download the installer](https://github.com/Zl-Ai-Yt/zl-startup-animation/releases) · [Report an issue](https://github.com/Zl-Ai-Yt/zl-startup-animation/issues)
 
@@ -10,15 +10,20 @@ Turn an image, a video or an interactive scene into an opening animation that de
 
 > **Users on v1.0.x must upgrade manually the first time.** Follow “Manual upgrade” below to back up your data and restore your original shortcuts. Do not extract over the old version. For subsequent updates, open **Update Center** in settings with `修改图片配置.bat`. The title bar entry is not guaranteed.
 
-## Updating to v1.1.2
+## Fixes
 
-**The update to v1.1.2 uses an ordinary update notice.** You choose when to install it. This change cannot force an upgrade on v1.1.1 or any earlier version. If your installation supports in-place updates, run `修改图片配置.bat` in the installed `ZL-Prelude\app` folder and select 更新中心 (Update Center) → 检查更新 (Check for updates).
+- **Signed-out startup.** The opening animation closes automatically once the sign-in page is visible, its controls are usable, and the layout is stable. Chat startup timing and the Esc shortcut are unchanged.
+- **Chat window position.** The official client still centers the sign-in window after sign-out. Neither automatic centering nor dragging the sign-in window overwrites the saved chat position. Dragging the chat window after signing back in updates it as usual.
 
-**Once installed, v1.1.2 can enforce mandatory updates.** Only a verified, unexpired emergency notice that explicitly restricts your installed version can pause the specified interactive scenes or startup enhancements. This affects ZL Prelude only. You can still open the official ChatGPT app from Windows Start. Installation always requires your confirmation.
+## How to upgrade
+
+For an eligible installation, run `修改图片配置.bat` in the installed `ZL-Prelude\app` directory and select 更新中心 (Update Center) → 检查更新 (Check for updates). Once a signed notice is available, follow the prompts to download and install. For a manual upgrade, get the installer ZIP from [Releases](https://github.com/Zl-Ai-Yt/zl-startup-animation/releases), verify the accompanying SHA-256 checksum and follow the README. Extract to a new directory.
+
+**Existing update verification rules still apply.** Only a verified, unexpired emergency notice that explicitly restricts your installed version can pause the specified interactive scenes or startup enhancements. This affects ZL Prelude only. You can still open the official ChatGPT app from Windows Start. Installation always requires your confirmation.
 
 ### Upgrading from v1.1.0
 
-v1.1.2 retains the launch fix from v1.1.1. The launcher requires a single verified `App` entry in the official manifest. On the first launch from an integrated shortcut, it corrects an old `!Skydive` target to `!App` after verifying the package, executable path and signature. If verification fails, keep the installation records and open ChatGPT from Windows Start. You can leave Skydive disabled.
+v1.1.3 retains the launch fix from v1.1.1. The launcher requires a single verified `App` entry in the official manifest. On the first launch from an integrated shortcut, it corrects an old `!Skydive` target to `!App` after verifying the package, executable path and signature. If verification fails, keep the installation records and open ChatGPT from Windows Start. You can leave Skydive disabled.
 
 ## First installation
 
