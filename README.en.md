@@ -1,6 +1,6 @@
 <p align="center"><img src="brand/zl-prelude.png" width="96" height="96" alt="ZL-Prelude-Windows"></p>
 
-# ZL-Prelude-Windows v1.1.3
+# ZL-Prelude-Windows v1.1.4
 
 [简体中文](README.md) · **English** · [Download the installer](https://github.com/Zl-Ai-Yt/zl-startup-animation/releases) · [Report an issue](https://github.com/Zl-Ai-Yt/zl-startup-animation/issues)
 
@@ -8,12 +8,13 @@ Turn an image, a video or an interactive scene into an opening animation that de
 
 **Unofficial software.** Zl-Ai-Yt developed this project independently. It has no affiliation with or endorsement from OpenAI, Valve (Steam) or the Wallpaper Engine team. Personal, non-commercial use only. Previewing requires no shortcut changes.
 
-> **Users on v1.0.x must upgrade manually the first time.** Follow “Manual upgrade” below to back up your data and restore your original shortcuts. Do not extract over the old version. For subsequent updates, open **Update Center** in settings with `修改图片配置.bat`. The title bar entry is not guaranteed.
+> **Users on v1.0.x must upgrade manually the first time.** Follow “Manual upgrade” below to back up your data and restore your original shortcuts. Do not extract over the old version. For subsequent updates, open **Update Center** in settings with `修改图片配置.bat`. This entry remains available when there is no room in the title bar.
 
-## Fixes
+## What’s new
 
-- **Signed-out startup.** The opening animation closes automatically once the sign-in page is visible, its controls are usable, and the layout is stable. Chat startup timing and the Esc shortcut are unchanged.
-- **Chat window position.** The official client still centers the sign-in window after sign-out. Neither automatic centering nor dragging the sign-in window overwrites the saved chat position. Dragging the chat window after signing back in updates it as usual.
+- **Earlier update checks.** With automatic checks enabled, Prelude checks for updates in parallel with startup. Launch proceeds without waiting for the network. Standard and important reminders respect your preferences and appear after the opening animation.
+- **Uninterrupted playback.** Verified restrictions that apply before launch is approved take effect within their stated scope. A later restriction is saved and announced without interrupting the approved opening or interactive scene. Prelude checks it again on the next launch.
+- **Title bar download.** When a verified update is available and the title bar has room, select 下载更新 (Download update) to open the download section in Update Center. You can retry a failed download. Installation still requires your confirmation.
 
 ## How to upgrade
 
@@ -23,7 +24,7 @@ For an eligible installation, run `修改图片配置.bat` in the installed `ZL-
 
 ### Upgrading from v1.1.0
 
-v1.1.3 retains the launch fix from v1.1.1. The launcher requires a single verified `App` entry in the official manifest. On the first launch from an integrated shortcut, it corrects an old `!Skydive` target to `!App` after verifying the package, executable path and signature. If verification fails, keep the installation records and open ChatGPT from Windows Start. You can leave Skydive disabled.
+v1.1.4 retains the launch fix from v1.1.1. The launcher requires a single verified `App` entry in the official manifest. On the first launch from an integrated shortcut, it corrects an old `!Skydive` target to `!App` after verifying the package, executable path and signature. If verification fails, keep the installation records and open ChatGPT from Windows Start. You can leave Skydive disabled.
 
 ## First installation
 
@@ -54,13 +55,13 @@ If you selected the desktop during setup, open **`Desktop\ZL-Prelude\app\修改�
 
 ## Update Center
 
-**`修改图片配置.bat` → 更新中心 (Update Center) → 检查更新 (Check for updates)**. Automatic checks, when enabled, can start during the opening animation and run at least six hours apart. Ordinary reminders wait for the animation to finish. There is no resident update service.
+**`修改图片配置.bat` → 更新中心 (Update Center) → 检查更新 (Check for updates)**. Automatic checks, when enabled, run in parallel after the initial environment checks and remain at least six hours apart. Ordinary reminders wait for the animation to finish. There is no resident update service.
 
 ### If startup enhancements are paused
 
 - If a valid restriction is already cached, a prompt appears before playback. Depending on whether the installer can be verified, you can start the download or open Update Center. You can also open the original ChatGPT app.
 - If a notice arrives during playback, you can click the Windows notification. If you miss it or the animation has not finished, run `修改图片配置.bat` in the installed folder and open Update Center. If the download cannot be verified, check again or download manually from the [Releases page](https://github.com/Zl-Ai-Yt/zl-startup-animation/releases).
-- **A cached restriction can last offline for up to 6 hours from the last successful confirmation of the emergency notice.** Startup reads the local cache, so restarting offline can still leave the animation paused. Restarting does not reset the timer. The pause ends at the six-hour limit, when the notice expires, upon verified withdrawal, or when the installed version falls outside the affected range.
+- **A cached restriction can last offline for up to 6 hours from the last successful confirmation of the emergency notice.** The launcher consults verified local records before allowing playback, so restarting offline can still leave the animation paused. Restarting does not reset the timer. The pause ends at the six-hour limit, when the notice expires, upon verified withdrawal, or when the installed version falls outside the affected range.
 - If a notice recheck fails because of a connection or signature error, the pause ends immediately. If the notice was verified and only the ZIP download failed, the restriction can remain active. Retry the download. A successful recheck can reinstate a restriction that still applies.
 
 ### Download and installation

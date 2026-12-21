@@ -1,5 +1,15 @@
 # 更新日志 · Changelog
 
+## v1.1.4
+
+- **更早检查更新**　启用自动检查后，Prelude 在启动时并行检查更新。启动不等待网络返回，普通和重要更新会在开场动画结束后按提醒偏好显示。
+- **已经开始的播放继续进行**　放行前已确认且适用于当前版本的限制按公告范围生效。放行后收到的限制只会提示并保存，已获准的开场动画和互动场景会继续播放。下次启动会重新核验。
+- **标题栏下载入口**　有可验证的新版附件且标题栏有足够空间时，点击「下载更新」可直达更新中心的下载区域。下载失败可以重试，安装前仍需确认。
+
+- **Earlier update checks.** With automatic checks enabled, Prelude checks for updates in parallel with startup. Launch proceeds without waiting for the network. Standard and important reminders respect your preferences and appear after the opening animation.
+- **Uninterrupted playback.** Verified restrictions that apply before launch is approved take effect within their stated scope. A later restriction is saved and announced without interrupting the approved opening or interactive scene. Prelude checks it again on the next launch.
+- **Title bar download.** When a verified update is available and the title bar has room, select 下载更新 (Download update) to open the download section in Update Center. You can retry a failed download. Installation still requires your confirmation.
+
 ## v1.1.3
 
 - **未登录冷启动**　登录页已显示、操作控件可用且页面稳定后，开场动画会自动收拢。聊天页的收拢时机和 Esc 跳过操作保持不变。
