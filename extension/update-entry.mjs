@@ -39,11 +39,11 @@ export function mountUpdateEntry(page, level) {
     if (!element?.isConnected || element.closest(excluded)) return false;
     if (element.checkVisibility && !element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
     const box = rect(element);
-    return box.width >= 16 && box.height >= 16 && box.top >= 0 && box.left >= 0 &&
-      box.bottom <= innerHeight && box.right <= innerWidth;
+    return box.width >= 16 && box.height >= 16 && box.top >= -1 && box.left >= -1 &&
+      box.bottom <= innerHeight + 1 && box.right <= innerWidth + 1;
   };
   function safeSurface() {
-    return mainPage() && !document.hidden && !document.fullscreenElement && !fullscreen.matches &&
+    return level !== 'none' && mainPage() && !document.hidden && !document.fullscreenElement && !fullscreen.matches &&
       innerWidth >= 560 && innerHeight >= 240 && !document.querySelector('dialog[open],[aria-modal="true"]') &&
       visible(document.querySelector(page.shellReadySelector));
   }
@@ -73,6 +73,31 @@ export function mountUpdateEntry(page, level) {
       rect(first).top < 26 && rect(first).bottom <= 72 && rect(first).left > innerWidth / 2 &&
       innerWidth - rect(third).right < 32;
   }
+  // Windows can draw native buttons over a full-width drag row. Use only
+  // empty drag space inside the OS web rectangle. Never guess caption widths.
+  const buttonWidth = 96, buttonHeight = 26;
+  function nativeSlot(row) {
+    if (!native?.visible || !flexRow(row) ||
+        getComputedStyle(row).getPropertyValue('-webkit-app-region') !== 'drag') return null;
+    const area = native.getTitlebarAreaRect(), bar = rect(row);
+    const x = area.right - buttonWidth - 8, y = area.top + (area.height - buttonHeight) / 2;
+    if (area.top < 0 || area.top >= 26 || area.height < buttonHeight || area.height > 72 ||
+        innerWidth - area.right < 60 || x < Math.max(area.left, bar.left, innerWidth / 2) ||
+        y < bar.top || y + buttonHeight > bar.bottom || bar.right < area.right - 2) return null;
+    // Require unobstructed background across the proposed target, including
+    // controls added under the button after a resize or shell replacement.
+    for (const dx of [0, 24, 48, 72, buttonWidth - 1]) {
+      for (const dy of [0, buttonHeight / 2, buttonHeight - 1]) {
+        if (document.elementsFromPoint(x + dx, y + dy).find(n => n !== host) !== row) return null;
+      }
+    }
+    for (const child of row.querySelectorAll('button,a,[role="button"],input,[tabindex]')) {
+      const box = rect(child);
+      if (box.width && box.height && box.left < x + buttonWidth + 3 && box.right > x - 3 &&
+          box.top < y + buttonHeight && box.bottom > y) return null;
+    }
+    return { x, y };
+  }
   function* options(root) {
     // Prefer actual caption controls in a horizontal row, never a guessed
     // rectangle in non-client space. Some builds wrap each button separately.
@@ -97,9 +122,18 @@ export function mountUpdateEntry(page, level) {
       let near = document.elementFromPoint(area.right - 2, area.top + area.height / 2);
       for (let n = 0; n < 4 && near && near !== root && root.contains(near); n++, near = near.parentElement) {
         if (getComputedStyle(near).getPropertyValue?.('-webkit-app-region') === 'drag' &&
-            Math.abs(rect(near).right - area.right) <= 2) rows.add(near);
+            rect(near).right >= area.right - 2) rows.add(near);
       }
       for (const row of rows) {
+        const slot = nativeSlot(row);
+        if (slot) {
+          const valid = () => {
+            const current = nativeSlot(row);
+            return !!current && Math.abs(rect(host).left - current.x) < 1 &&
+              Math.abs(rect(host).top - current.y) < 1;
+          };
+          yield { row, before: null, controls: [], anchor: null, valid, slot: 'drag', point: slot };
+        }
         const valid = () => {
           if (!native.visible || !flexRow(row)) return false;
           const area = native.getTitlebarAreaRect(), box = rect(row);
@@ -129,15 +163,15 @@ export function mountUpdateEntry(page, level) {
 
   const host = document.createElement('span');
   host.style.cssText = 'all:initial!important;display:inline-flex!important;position:static!important;' +
-    'flex:0 0 28px!important;width:28px!important;height:26px!important;align-self:center!important;' +
+    `flex:0 0 ${buttonWidth}px!important;width:${buttonWidth}px!important;height:${buttonHeight}px!important;align-self:center!important;` +
     'margin:0 3px 0 0!important;pointer-events:auto!important;color:inherit!important;' +
     '-webkit-app-region:no-drag!important;app-region:no-drag!important;';
   const shadow = host.attachShadow({ mode: 'closed' });
   const button = document.createElement('button'), style = document.createElement('style');
   button.type = 'button';
   style.textContent =
-    'button{display:grid;place-items:center;position:relative;box-sizing:border-box;width:100%;height:100%;' +
-    'background:none;border:0;padding:0;color:inherit;border-radius:6px;cursor:pointer;' +
+    'button{display:flex;align-items:center;justify-content:center;gap:4px;font:600 12px/1 system-ui;white-space:nowrap;position:relative;box-sizing:border-box;width:100%;height:100%;' +
+    'background:color-mix(in srgb,currentColor 7%,transparent);border:0;padding:0;color:inherit;border-radius:6px;cursor:pointer;' +
     '-webkit-app-region:no-drag;app-region:no-drag}' +
     'button:hover,button:focus-visible{background:color-mix(in srgb,currentColor 12%,transparent)}' +
     'button:focus-visible{outline:2px solid currentColor;outline-offset:-2px}' +
@@ -160,21 +194,16 @@ export function mountUpdateEntry(page, level) {
   svg.append(icon);
   const badge = document.createElement('b');
   badge.setAttribute('aria-hidden', 'true');
-  button.append(svg, badge);
+  button.append(svg, '下载更新', badge);
   shadow.append(style, button);
   let failed = false;
   function paint(next) {
     level = ['normal', 'important', 'mandatory'].includes(next) ? next : 'none';
-    const zh = /^zh\b/i.test(document.documentElement.lang || navigator.language || '');
-    const labels = zh ? { none: '更新中心', normal: '有新版本', important: '重要更新', mandatory: '需要更新',
-      error: '请运行「修改图片配置.bat」打开更新中心' } :
-      { none: 'Update center', normal: 'Update available', important: 'Important update', mandatory: 'Update required',
-        error: 'Open the update center via 修改图片配置.bat' };
-    const value = 'ZL-Prelude · ' + labels[failed ? 'error' : level];
+    const value = failed ? '请运行「修改图片配置.bat」打开更新中心' : 'ZL Prelude · 下载更新';
     button.title = value;
     button.setAttribute('aria-label', value);
     badge.dataset.level = level;
-    badge.hidden = !failed && level === 'none';
+    badge.hidden = !failed && level !== 'important' && level !== 'mandatory';
     badge.textContent = failed ? '?' : level === 'important' || level === 'mandatory' ? '!' : '';
   }
 
@@ -182,7 +211,7 @@ export function mountUpdateEntry(page, level) {
   const changes = new MutationObserver(schedule);
   const sizes = new ResizeObserver(schedule);
   function valid(place) {
-    if (host.parentElement !== place.row || !flexRow(place.row) || !place.valid() || !hit(host, true)) return false;
+    if (button.scrollWidth > button.clientWidth || host.parentElement !== place.row || !flexRow(place.row) || !place.valid() || !hit(host, true)) return false;
     const box = rect(host), row = rect(place.row), anchor = place.anchor && rect(place.anchor);
     const edge = anchor ? anchor.left : native.getTitlebarAreaRect().right;
     return box.width >= 24 && box.height >= 24 && box.left >= row.left - .5 && box.top >= row.top - .5 &&
@@ -204,6 +233,9 @@ export function mountUpdateEntry(page, level) {
     if (prior.length > 32) return false;
     const boxes = prior.map(rect);
     host.setAttribute(marker, place.slot);
+    host.style.setProperty('position', place.point ? 'fixed' : 'static', 'important');
+    host.style.setProperty('left', place.point ? place.point.x + 'px' : 'auto', 'important');
+    host.style.setProperty('top', place.point ? place.point.y + 'px' : 'auto', 'important');
     // In native overlay mode let the *margin* absorb spare space. It
     // remains draggable: never make a strip of the title bar a button.
     host.style.setProperty('margin-left', place.slot === 'overlay' ? 'auto' : '0', 'important');
@@ -287,6 +319,7 @@ export function mountUpdateEntry(page, level) {
     unmount();
     for (const [target, name] of listeners) target?.removeEventListener(name, schedule);
     window.removeEventListener('pagehide', dispose);
+    window.removeEventListener('zl-prelude-update-entry-replaced', dispose);
     window.removeEventListener('zl-prelude-windows-appearance-disposed', dispose);
   }
   function pulse(next) {
@@ -298,6 +331,10 @@ export function mountUpdateEntry(page, level) {
     return true;
   }
   for (const [target, name] of listeners) target?.addEventListener(name, schedule);
+  // Retire a disconnected owner's lease on this same document immediately.
+  // This event can only remove UI, never authorize opening the center.
+  window.dispatchEvent(new Event('zl-prelude-update-entry-replaced'));
+  window.addEventListener('zl-prelude-update-entry-replaced', dispose);
   window.addEventListener('pagehide', dispose);
   window.addEventListener('zl-prelude-windows-appearance-disposed', dispose);
   pulse(level);

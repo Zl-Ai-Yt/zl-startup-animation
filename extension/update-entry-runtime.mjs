@@ -1,6 +1,11 @@
 // Optional update center entry for verified installed sessions only. No network,
 // no page binding and no registration on new documents. Failure is local to
 // this control: the configuration BAT and native notice remain independent.
+import { Worker, isMainThread, workerData } from 'node:worker_threads';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { getDownloadOffer, downloadStagingStatus } from './update/download.mjs';
+import { checkUpdateLocation, inspectTransaction } from './update/transaction.mjs';
 import { appProfile } from './app-profile.mjs';
 import { pageTarget } from './cdp.mjs';
 import { mountUpdateEntry } from './update-entry.mjs';
@@ -9,6 +14,35 @@ export function entryLevel(view) {
   if (view?.level === 'mandatory') return 'mandatory';
   if (!view || view.skipped || view.snoozeUntil) return 'none';
   return ['normal', 'important'].includes(view.level) ? view.level : 'none';
+}
+
+// The Windows location probe is synchronous. Keep it off the animation
+// session's event loop and cache only this path check, never authorization.
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+if (!isMainThread && workerData === 'entry-location') checkUpdateLocation(root);
+let locationCheck;
+function locationReady(id) {
+  if (locationCheck?.id === id && performance.now() < locationCheck.until) return locationCheck.result;
+  const result = new Promise(resolve => {
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: 'entry-location', execArgv: []
+    });
+    worker.once('error', () => resolve(false));
+    worker.once('exit', code => resolve(code === 0));
+  });
+  locationCheck = { id, until: performance.now() + 300000, result };
+  return result;
+}
+
+export async function entryOffer(service) {
+  const state = await service.status();
+  const level = entryLevel(state);
+  if (level === 'none' || state.retryAt > Date.now()) return null;
+  const item = getDownloadOffer(root);
+  if (!item || item.kind !== level || item.version !== state.version ||
+      (item.scope ?? null) !== (state.scope ?? null) || inspectTransaction(root).pending ||
+      downloadStagingStatus(root, item.size).blocked || !await locationReady(item.id)) return null;
+  return getDownloadOffer(root)?.id === item.id ? item : null;
 }
 
 export function entryReady(state, id, restored) {

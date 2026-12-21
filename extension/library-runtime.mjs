@@ -7,6 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createLibraryStore } from './media-library.mjs';
 import { createSceneResourceBridge } from './scene-resource-bridge.mjs';
 import { createNativeStream } from './native-stream.mjs';
+import { openNativeScene } from './native-wallpaper.mjs';
+import { withOpeningScene } from './update/guards.mjs';
 import sceneTiming from '../scene-timing.js';
 import { appProfile } from './app-profile.mjs';
 import { sameToken } from './integrity.mjs';
@@ -133,7 +135,9 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
   const id = randomUUID(),
     token = randomBytes(32).toString('hex'),
     directory = join(root, 'Windows', 'library-runtime');
-  let selection = await store.prepareSelection({ consume: true, assetReferences: true });
+  const admitted = work => withOpeningScene(root, updates?.startupScene, work);
+  let selection = await admitted(() => store.prepareSelection({ consume: true, assetReferences: true }));
+  const firstSelection = new WeakSet([selection]);
   if (selection.busy) return { busy: true, close: async () => {} };
   // Where the launcher last saw the ChatGPT window (physical pixels and DPI), as CSS size.
   async function lastWindowView() {
@@ -151,7 +155,8 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
   const sceneResources = createSceneResourceBridge({
     nativeURL: nativeMediaURL,
     nativeStream: selected => {
-      const stream = createNativeStream(root, selected),
+      const stream = createNativeStream(root, selected, firstSelection.has(selected)
+        ? params => admitted(() => openNativeScene(params)) : openNativeScene),
         options = selected.images.scenePlayback || {};
       if (options.mode !== 'poster' && options.quality !== 'auto' && (selected.images.wallpaperStrength ?? 42) > 0) {
         const { width, height } = selected.scene.manifest.canvas;
@@ -467,6 +472,7 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
     if (state.scene?.error && !hasPoster) await selection.rollback();
     else await selection.commit();
     retain(client);
+    if (updates && !sourceApplyOnly) void pollUpdates(checked, state, ownerGeneration).catch(() => {});
     queueEntry();
     return { retained: true };
   }
@@ -498,10 +504,39 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
   // outside the connection watchdog and off the startup/animation critical path.
   const life = new AbortController();
   let updater, pollPending = false, completedOpening = false, nextPoll = 0;
+  let refreshPending = !!updates?.startupRefresh, startupRead = false, noticeProbe, probeUntil = 0;
+  // Completion only schedules a local status read. If the worker failed to
+  // start, the existing service rechecks eligibility under its state lock.
+  if (refreshPending) updates.startupRefresh.then(ok => {
+    if (closed) return;
+    refreshPending = false;
+    startupRead = ok;
+    if (ownsLayer && client && !client.closed) probeNotice();
+  }).catch(() => { refreshPending = false; });
+
+  function probeNotice() {
+    if (closed || !ownsLayer || !client || client.closed || noticeProbe) return;
+    const checked = client, ticket = generation;
+    noticeProbe = setTimeout(async () => {
+      noticeProbe = null;
+      if (!currentOwner(checked, ticket)) return;
+      try {
+        const r = await checked.call('Runtime.evaluate', {
+          expression: 'globalThis.__zlPreludeWindowsExtension?.status()', returnByValue: true
+        }, 2500);
+        if (!r.exceptionDetails) await pollUpdates(checked, r.result?.value, ticket);
+      } catch { /* The regular heartbeat remains the fallback. */ }
+    }, 400);
+    noticeProbe.unref?.();
+  }
   // The optional extra entry is separate from notification/auto-check policy.
   // A restored background has no new reveal signal; it can inherit eligibility
   // only from this same owner's previously completed, revealed opening.
-  let entry = null, entryTimer, refreshingEntry = false, revealedOpening = false;
+  let entry = null, entryTimer, entryId, refreshingEntry = false, revealedOpening = false;
+  // A socket may return to our already-installed renderer. Only the entry
+  // can resume, after entryReady verifies this session again; never grant
+  // scene ownership or permission to poll from a replacement connection.
+  const ownsEntry = () => ownsLayer || (sourceApplyOnly && revealedOpening);
   function dropEntry() {
     clearTimeout(entryTimer);
     entry?.dispose();
@@ -510,11 +545,11 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
   async function refreshEntry(checked, state) {
     if (typeof updates?.openCenter !== 'function' || refreshingEntry) return;
     const ticket = generation;
-    const active = () => !closed && checked === client && !checked?.closed && ownsLayer && generation === ticket;
+    const active = () => !closed && checked === client && !checked?.closed && ownsEntry() && generation === ticket;
     if (!checked || !active()) return;
     refreshingEntry = true;
     try {
-      const { entryReady, entryLevel, attachUpdateEntry } = await import('./update-entry-runtime.mjs');
+      const { entryReady, entryOffer, attachUpdateEntry } = await import('./update-entry-runtime.mjs');
       const restored = sourceApplyOnly && revealedOpening;
       if (!active()) return;
       if (!entryReady(state, id, restored)) { dropEntry(); return; }
@@ -524,25 +559,33 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
         if (!active()) return;
         updater ??= createUpdateService(root);
       }
-      const level = entryLevel(await updater.status());
+      const item = await entryOffer(updater);
       if (!active()) return;
-      if (entry && !entry.closed && entry.client === checked) await entry.refresh(level);
+      if (!item) { dropEntry(); return; }
+      const level = item.kind;
+      if (entry && !entry.closed && entry.client === checked && entryId === item.id) await entry.refresh(level);
       else {
         dropEntry();
         const mounted = await attachUpdateEntry({ client: checked, active, id, restored, level,
-          open: updates.openCenter });
-        if (active()) entry = mounted;
+          open: async () => {
+            if (!active() || (await entryOffer(updater))?.id !== item.id || !active()) {
+              mounted?.dispose();
+              return null;
+            }
+            return updates.openCenter();
+          } });
+        if (active()) { entry = mounted; entryId = item.id; }
         else mounted?.dispose();
       }
     } catch { if (active()) dropEntry(); }
     finally { refreshingEntry = false; }
   }
   function queueEntry() {
-    if (typeof updates?.openCenter !== 'function' || closed || !client || !ownsLayer) return;
+    if (typeof updates?.openCenter !== 'function' || closed || !client || !ownsEntry()) return;
     clearTimeout(entryTimer);
     const checked = client;
     entryTimer = setTimeout(async () => {
-      if (closed || client !== checked || checked.closed || !ownsLayer) return;
+      if (closed || client !== checked || checked.closed || !ownsEntry()) return;
       try {
         const reply = await checked.call('Runtime.evaluate', {
           expression: 'globalThis.__zlPreludeWindowsExtension?.status()', returnByValue: true
@@ -573,18 +616,29 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
     const mandatoryOnly = !completeLayer(status) || !completedOpening ||
       (!sourceApplyOnly && status.windowRevealed !== true);
     if (mandatoryOnly && sourceApplyOnly) return;
-    if (pollPending || Date.now() < nextPoll) return;
+    if (refreshPending || pollPending || Date.now() < nextPoll) return;
     pollPending = true;
     // Keep the first completed heartbeat available for ordinary reminders.
-    if (!mandatoryOnly) nextPoll = Date.now() + 5 * 60000;
+    const useCommitted = startupRead;
     try {
       if (!updater) {
         const { createUpdateService } = await import('./update/service.mjs');
         if (!active()) return;
         updater ??= createUpdateService(root);
       }
-      const view = await updater.check();
-      if (mandatoryOnly && !view.blocked) return;
+      const view = useCommitted ? await updater.status() : await updater.check();
+      if (!active()) return;
+      if (!mandatoryOnly) {
+        startupRead = false;
+        nextPoll = Date.now() + 5 * 60000;
+      }
+      if (mandatoryOnly && !view.blocked) {
+        if (view.automatic && ['normal', 'important'].includes(view.level) && !view.skipped && !view.snoozeUntil) {
+          if (!probeUntil) probeUntil = Date.now() + 30000;
+          if (Date.now() < probeUntil) probeNotice();
+        }
+        return;
+      }
       if (!active() || !view.automatic || view.level === 'none' || view.skipped || view.snoozeUntil) return;
       let notify = updates.notify;
       if (!notify && process.platform === 'win32') {
@@ -592,7 +646,7 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
         if (supportsLocalNotice(root)) notify = notice => showLocalNotice(root, notice, life.signal);
       }
       if (notify && active()) {
-        const notice = await updater.takeNotice({ mandatoryOnly });
+        const notice = await updater.takeNotice({ mandatoryOnly, presented: updates.presented });
         if (notice && active()) await notify(notice);
       }
     } finally {
@@ -602,6 +656,7 @@ export async function createLibraryRuntime({ root, buildInjection, store = creat
   async function close() {
     if (closed) return;
     closed = true;
+    clearTimeout(noticeProbe);
     life.abort();
     dropEntry();
     updater?.close();
