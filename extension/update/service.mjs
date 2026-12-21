@@ -1,6 +1,6 @@
 // Shared API for the installed runtime and the authenticated, same-origin editor.
 // status() and readGate() are local only. The renderer never touches the network.
-import { compareVersions, evaluatePolicy, isVersion, verifyEnvelope } from './policy.mjs';
+import { compareVersions, evaluatePolicy, isVersion, verifyEnvelope, emergencyObservation } from './policy.mjs';
 import { fetchUpdates, repository, usesPolicy } from './github.mjs';
 import { readProduct, readState, readStateForCheck, saveState, withLock } from './storage.mjs';
 
@@ -40,7 +40,12 @@ export function readGate(root, { strictStorage = false } = {}) {
       const config = strictConfig ?? readProduct(root), state = readState(root), now = Date.now();
       if (!clockReversed(state, now)) {
         const view = decision(config, state, now);
-        if (view.blocked && view.level === 'mandatory') return { blocked: true, scope: view.scope };
+        if (view.blocked && view.level === 'mandatory') {
+          if (!strictStorage) return { blocked: true, scope: view.scope };
+          const observed = emergencyObservation(state.policy, config.trust);
+          return { blocked: true, scope: view.scope, identity: observed.identity,
+            until: Math.min(observed.expiresAt, state.checkedAt + interval) };
+        }
       }
     } catch (error) {
       if (strictStorage && typeof error?.syscall === 'string') throw error;
@@ -163,10 +168,12 @@ export function createUpdateService(root, { now = Date.now } = {}) {
   }
 
   // Claim before posting, so launches in different windows cannot both remind.
-  async function takeNotice({ mandatoryOnly = false } = {}) {
+  async function takeNotice({ mandatoryOnly = false, presented = null } = {}) {
     return locked(async (config, state, at) => {
       const view = snapshot(config, state, at, false);
       if (mandatoryOnly && !view.blocked) return null;
+      if (presented && view.blocked && emergencyObservation(state.policy, config.trust)?.identity === presented)
+        return null;
       const confirmed = state.checkedAt === state.attemptedAt &&
         Array.isArray(state.confirmed) && state.confirmed.includes(view.scope ? 'emergency' : 'release');
       if (!view.automatic || (usesPolicy(config) ? !confirmed : !!view.error) || view.level === 'none' ||

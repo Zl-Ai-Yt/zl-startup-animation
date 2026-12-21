@@ -13,7 +13,7 @@ export function createParentHost(input = process.stdin, output = process.stdout)
   const pending = new Map(),
     lateNotices = new Set(),
     // Events the host pushes without a request (protocol flag revealEvents).
-    eventNames = new Set(['revealed', 'bounds-probe']),
+    eventNames = new Set(['revealed', 'bounds-probe', 'update-checked']),
     eventHandlers = new Map();
   let resolveReady, rejectReady;
   const ready = new Promise((resolvePromise, reject) => {
@@ -77,6 +77,8 @@ export function createParentHost(input = process.stdin, output = process.stdout)
           message.nonce !== bootstrap.nonce ||
           !eventNames.has(message.event) ||
           (message.event === 'bounds-probe' && bootstrap.placementEvents !== true) ||
+          (message.event === 'update-checked' && (typeof message.result?.ok !== 'boolean' ||
+            bootstrap.startupRefresh !== 'pending' && bootstrap.startupRefresh !== 'done' && bootstrap.startupRefresh !== 'fallback')) ||
           !message.result ||
           typeof message.result !== 'object'
         ) {
@@ -179,7 +181,12 @@ export function revealWatcher(transport) {
 export async function runInstalledSession(args = process.argv.slice(2), overrides = {}) {
   const transport = overrides.transport || createParentHost();
   try {
+    // Subscribe before awaiting hello: a single pipe read can contain both.
+    let resolveCheck;
+    const startupRefresh = new Promise(resolve => { resolveCheck = resolve; });
+    transport.on?.('update-checked', result => resolveCheck(result.ok));
     const bootstrap = await transport.ready;
+    if (bootstrap.startupRefresh !== 'pending') resolveCheck(bootstrap.startupRefresh === 'done');
     let runtime;
     if (bootstrap.placementEvents === true && transport.on) {
       transport.on('bounds-probe', ({ stage, serial }) => {
@@ -203,7 +210,8 @@ export async function runInstalledSession(args = process.argv.slice(2), override
       ...(args.includes('--installed') && !args.includes('--attach-port') ? {
         createLibraryRuntime: async options => (runtime = await createLibraryRuntime({
           ...options,
-          updates: { notify: bootstrap.updateNotice === true
+          updates: { startupRefresh, startupScene: bootstrap.startupScene, presented: bootstrap.presentedScene,
+            notify: bootstrap.updateNotice === true
             ? notice => transport.call('update-notice', '', '', 0, notice)
             : null,
             openCenter: bootstrap.updateCenter === true ? () => transport.call('update-center') : null }

@@ -93,7 +93,7 @@ namespace ZLPreludeWindows {
 
         internal HostContext(Options options) {
             this.options = options;
-            timings["schema"] = 1; timings["product"] = "ZL-Prelude-Windows"; timings["productVersion"] = "1.1.3"; timings["launcher"] = "native"; timings["packageRoot"] = options.Root;
+            timings["schema"] = 1; timings["product"] = "ZL-Prelude-Windows"; timings["productVersion"] = "1.1.4"; timings["launcher"] = "native"; timings["packageRoot"] = options.Root;
             ui = new WindowsFormsSynchronizationContext();
             SynchronizationContext.SetSynchronizationContext(ui);
             windowEvents = OnWindowEvent;

@@ -69,7 +69,8 @@ namespace ZLPreludeWindows {
                     return;
                 }
                 StartupOffer offer;
-                var decision = ReadStartupGate(out offer);
+                if (!options.Check && target.Running.Length == 0) BeginStartupRefresh();
+                var decision = options.Check ? ReadStartupGate(out offer) : DecideStartup(false, out offer);
                 if (decision == GateDecision.Unavailable) { PlainLaunch("update-verifier-unavailable"); return; }
                 if (decision == GateDecision.Paused) {
                     // Diagnostics never show a prompt or launch the app.
@@ -90,7 +91,7 @@ namespace ZLPreludeWindows {
                         // A different signed pause or another app may have arrived
                         // while the user was deciding whether to update.
                         StartupOffer latest;
-                        var current = ReadStartupGate(out latest);
+                        var current = DecideStartup(true, out latest);
                         if (current == GateDecision.Unavailable) { PlainLaunch("update-verifier-unavailable"); return; }
                         if (current == GateDecision.Paused && !latest.Scene) { PlainLaunch("enhancement-paused"); return; }
                         target.Running = Running(target.Executable);
@@ -411,6 +412,12 @@ namespace ZLPreludeWindows {
                         hello.Add("updateNotice", true);
                         hello.Add("updateCenter", true);
                         lock (runnerWriteGate) {
+                            lock (startupUpdates) {
+                                hello.Add("startupRefresh", !refreshStarted || refreshFailed ? "fallback" :
+                                    refreshFinished ? "done" : "pending");
+                                hello.Add("startupScene", scenePaused ? "paused" : "admitted");
+                                if (scenePaused) hello.Add("presentedScene", presentedScene);
+                            }
                             writer.WriteLine(Json.Write(hello));
                             runnerNonce = nonce; runnerWriter = writer;
                         }

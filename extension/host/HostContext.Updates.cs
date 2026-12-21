@@ -87,6 +87,8 @@ namespace ZLPreludeWindows {
         sealed class StartupOffer {
             internal bool Scene;
             internal string Version, Id;
+            internal string Identity;
+            internal long Until;
             internal static StartupOffer Parse(string text) {
                 if (text == null || text.Length > 112) return null;
                 var parts = text.Split(':');
@@ -133,6 +135,97 @@ namespace ZLPreludeWindows {
 
         enum GateDecision { Normal, Paused, Unavailable }
 
+        // Only the offline verifier makes a decision. A refresh completion is
+        // just a hint to read committed state, including when the editor won
+        // the state lock. Never join the network worker on the launch thread.
+        readonly object startupUpdates = new object();
+        bool refreshStarted, refreshFinished, refreshFailed, startupReleased, scenePaused;
+        string presentedScene;
+
+        void BeginStartupRefresh() {
+            try {
+                var info = UpdateNode(Path.Combine(options.Root, "extension", "update", "guards.mjs"), "--startup-refresh", false);
+                info.RedirectStandardError = true;
+                refreshStarted = true;
+                Mark("updateDispatchedMs");
+                Task.Run(() => {
+                    bool ok = false;
+                    FileStream lease = null;
+                    try {
+                        if (SessionBlocked(out lease)) return;
+                        using (var child = Process.Start(info)) {
+                            child.StandardInput.Close();
+                            // No pipe data is trusted. The service bounds network
+                            // and lock time. Do not kill a writer mid-commit.
+                            child.BeginOutputReadLine();
+                            child.BeginErrorReadLine();
+                            ok = child.WaitForExit(18000) && child.ExitCode == 0;
+                        }
+                    } catch (Exception) { }
+                    finally {
+                        if (lease != null) lease.Dispose();
+                        bool late;
+                        lock (startupUpdates) {
+                            refreshFinished = true;
+                            refreshFailed = !ok;
+                            late = startupReleased;
+                        }
+                        Mark(ok ? "updateWorkerDoneMs" : "updateWorkerFailedMs");
+                        if (late) lock (runnerWriteGate) {
+                            if (runnerWriter != null) PushEvent("update-checked", new Dictionary<string, object> { { "ok", ok } });
+                        }
+                    }
+                });
+            } catch (Exception) { refreshStarted = false; Mark("updateDispatchFailedMs"); }
+        }
+
+        // A change invalidates a read, it can never grant a pause. The final
+        // observation of the atomically replaced primary is the cutoff even
+        // if the worker's process-exit notification is still in transit.
+        static string UpdateIdentity(string path) {
+            try {
+                using (var f = new FileStream(SafePath(path, false), FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete)) {
+                    Native.FileInformation info;
+                    if (!Native.GetFileInformationByHandle(f.SafeFileHandle, out info))
+                        throw new IOException("Update identity unavailable");
+                    return info.VolumeSerial + ":" + info.IndexHigh + ":" + info.IndexLow + ":" +
+                        info.Written.dwHighDateTime + ":" + info.Written.dwLowDateTime;
+                }
+            } catch (FileNotFoundException) { return "-"; }
+            catch (DirectoryNotFoundException) { return "-"; }
+        }
+        string UpdateStamp() {
+            var folder = Path.Combine(options.Root, "Windows", "updates");
+            return UpdateIdentity(Path.Combine(folder, "safety.json")) + "/" +
+                UpdateIdentity(Path.Combine(folder, "status.json"));
+        }
+
+        GateDecision DecideStartup(bool continuedScene, out StartupOffer offer) {
+            offer = null;
+            try {
+                for (int i = 0; i < 3; ++i) {
+                    string before = UpdateStamp();
+                    var decision = ReadStartupGate(out offer);
+                    lock (startupUpdates) {
+                        if (before != UpdateStamp() || (offer != null && Native.EpochMs() >= offer.Until)) continue;
+                        if (decision == GateDecision.Normal ||
+                            (decision == GateDecision.Paused && continuedScene && offer.Scene)) {
+                            scenePaused = decision == GateDecision.Paused;
+                            presentedScene = scenePaused ? offer.Identity : null;
+                            startupReleased = true;
+                            Mark("startupReleasedMs");
+                            offer = null;
+                            return GateDecision.Normal;
+                        }
+                        return decision;
+                    }
+                }
+            } catch (Exception) { }
+            offer = null;
+            return GateDecision.Unavailable;
+        }
+
         // A verifier which could not evaluate the cache is not equivalent to one
         // which completed its checks and found no applicable, signed pause.
         static GateDecision ClassifyGate(string text, out StartupOffer offer) {
@@ -160,7 +253,7 @@ namespace ZLPreludeWindows {
             try {
                 if (!HasUpdateCache()) return GateDecision.Normal;
                 if (target == null || target.Node == null) return GateDecision.Unavailable;
-                var input = UpdateNode(Path.Combine(options.Root, "extension", "update", "guards.mjs"), "--startup-offer", true);
+                var input = UpdateNode(Path.Combine(options.Root, "extension", "update", "guards.mjs"), "--startup-decision", true);
                 return ReadGateChild(input, out offer);
             } catch (Exception) { return GateDecision.Unavailable; }
 #else
@@ -175,14 +268,24 @@ namespace ZLPreludeWindows {
                 using (var helper = Process.Start(input)) {
                     try {
                         helper.StandardInput.Close();
-                        var output = new char[113]; // bounded protocol plus one sentinel character
+                        var output = new char[195]; // bounded offer, identity and deadline, plus sentinel
                         var error = new char[1];
                         var readOutput = helper.StandardOutput.ReadBlockAsync(output, 0, output.Length);
                         var readError = helper.StandardError.ReadBlockAsync(error, 0, error.Length);
                         if (!helper.WaitForExit(RemainingGateTime(timer)) || helper.ExitCode != 0) return GateDecision.Unavailable;
                         if (!Task.WaitAll(new Task[] { readOutput, readError }, RemainingGateTime(timer))) return GateDecision.Unavailable;
                         if (readError.Result != 0 || readOutput.Result == output.Length) return GateDecision.Unavailable;
-                        return ClassifyGate(new string(output, 0, readOutput.Result), out offer);
+                        string response = new string(output, 0, readOutput.Result);
+                        if (response == "ZL4:normal") return GateDecision.Normal;
+                        var fields = response.Split('|');
+                        long until;
+                        if (fields.Length != 3 || !Regex.IsMatch(fields[1], @"\A[a-f0-9]{64}\z") ||
+                            !Regex.IsMatch(fields[2], @"\A[1-9][0-9]{0,15}\z") ||
+                            !long.TryParse(fields[2], out until) ||
+                            ClassifyGate(fields[0], out offer) != GateDecision.Paused) return GateDecision.Unavailable;
+                        offer.Identity = fields[1];
+                        offer.Until = until;
+                        return GateDecision.Paused;
                     } finally {
                         // This disposable verifier is the only process subject to termination.
                         if (!helper.HasExited) try { helper.Kill(); } catch (Exception) { }
