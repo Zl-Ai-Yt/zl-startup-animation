@@ -348,6 +348,12 @@ function createUpdates(services) {
         lostReply = result?.transfer?.phase === 'unconfirmed';
       }
       render(result, action);
+      // Only the direct handoff, never a background refresh or a download.
+      if (action === 'open' && direct && !center.hidden && !blocked()) {
+        const download = $('updates-download');
+        const target = download.hidden ? $('updates-transfer') : download;
+        if (!target.hidden) target.scrollIntoView({ block: 'center' });
+      }
     } catch (problem) {
       if (mine !== ticket || hidden) return;
       if (action === 'apply') lostReply = true;
